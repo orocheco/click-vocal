@@ -19,7 +19,7 @@ import pyautogui
 
 APP_NAME = "ClicVocal"
 AUTEUR = "orocheco"
-VERSION_ACTUELLE = "1.5.0"
+VERSION_ACTUELLE = "1.5.2"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 
