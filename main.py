@@ -19,7 +19,7 @@ import pyautogui
 
 APP_NAME = "ClicVocal"
 AUTEUR = "orocheco"
-VERSION_ACTUELLE = "1.5.2"
+VERSION_ACTUELLE = "1.6.0"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 
@@ -29,7 +29,7 @@ MOTS_DISPONIBLES = {
     "sourire": ["sourire"],
     "calypso": ["calypso", "calipso", "cali pso"],
     "imothep": ["imothep", "imhotep", "immo tep"],
-    "caroline": ["caroline", "caro line"]
+    "caroline": ["caroline", "caro line"],
 }
 
 MAP_TOUCHES = {
