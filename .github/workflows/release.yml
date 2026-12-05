@@ -1,0 +1,73 @@
+name: Build & Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Configurer Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer les dépendances Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install vosk sounddevice pyautogui numpy pyinstaller
+
+      - name: Installer Inno Setup
+        run: |
+          choco install innosetup -y
+
+      - name: Télécharger le modèle vocal Vosk FR
+        run: |
+          curl.exe -L -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip
+          Expand-Archive -Path model.zip -DestinationPath .
+          Rename-Item -Path "vosk-model-small-fr-0.22" -NewName "model"
+          Remove-Item model.zip
+
+      - name: Extraire le numéro de version depuis main.py
+        id: get_version
+        shell: pwsh
+        run: |
+          $match = Select-String -Path "main.py" -Pattern 'VERSION_ACTUELLE\s*=\s*"([^"]+)"'
+          $version = $match.Matches.Groups[1].Value
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Compiler l'exécutable avec PyInstaller
+        run: |
+          pyinstaller --onedir --noconsole --noconfirm --name="DeclencheurVocal" --icon="icone.ico" --add-data "icone.ico;." --add-data "model;model" --collect-all vosk --collect-all sounddevice --collect-all numpy main.py
+
+      - name: Créer l'archive portable ZIP
+        shell: pwsh
+        run: |
+          $version = "${{ steps.get_version.outputs.version }}"
+          Compress-Archive -Path "dist\DeclencheurVocal\*" -DestinationPath "dist\DeclencheurVocal_WebAurion_v$version.zip" -Force
+
+      - name: Compiler l'installeur Windows avec Inno Setup
+        shell: pwsh
+        run: |
+          $version = "${{ steps.get_version.outputs.version }}"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 7\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source }
+          & $iscc "/DMyAppVersion=$version" "installer.iss"
+
+      - name: Publier la Release sur GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            Output/Setup_DeclencheurVocal_WebAurion_v${{ steps.get_version.outputs.version }}.exe
+            dist/DeclencheurVocal_WebAurion_v${{ steps.get_version.outputs.version }}.zip

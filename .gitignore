@@ -1,0 +1,30 @@
+# Environnements virtuels Python
+.env/
+.venv/
+venv/
+env/
+
+# Dossiers de build et distribution
+build/
+dist/
+Output/
+downloads/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Fichiers PyInstaller générés
+*.spec
+
+# Modèle vocal Vosk (trop volumineux pour Git, téléchargé par build.ps1)
+model/
+*.zip
+
+# Métadonnées Windows / WSL (Zone.Identifier)
+*:Zone.Identifier
+
+# Dossiers IDE / Système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
