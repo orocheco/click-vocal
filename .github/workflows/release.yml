@@ -31,9 +31,9 @@ jobs:
       - name: Vérification de l'installeur généré
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path "Output" -Filter "Setup_DeclencheurVocal_WebAurion_*.exe" -ErrorAction SilentlyContinue
+          $exe = Get-ChildItem -Path "Output" -Filter "Setup_ClicVocal_*.exe" -ErrorAction SilentlyContinue
           if (-not $exe) {
-            Write-Error "L'installeur .exe n'a pas été généré dans le dossier Output."
+            Write-Error "L'installeur Setup_ClicVocal_*.exe n'a pas été généré dans le dossier Output."
             exit 1
           }
           Write-Host "Installeur trouvé : $($exe.Name)"
@@ -42,6 +42,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            Output/Setup_DeclencheurVocal_WebAurion_*.exe
-            dist/DeclencheurVocal_WebAurion_*.zip
+            Output/Setup_ClicVocal_*.exe
+            dist/ClicVocal_*.zip
           generate_release_notes: true

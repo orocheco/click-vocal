@@ -1,29 +1,33 @@
-﻿#ifndef MyAppVersion
-  #define MyAppVersion "1.4.0"
+#define MyAppName "ClicVocal"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.5.0"
 #endif
-
-#define MyAppName "Déclencheur Vocal WebAurion"
-#define MyAppPublisher "ISEN - Outils Internes"
-#define MyAppExeName "DeclencheurVocal.exe"
+#define MyAppPublisher "orocheco"
+#define MyAppURL "https://github.com/orocheco/isen-click-vocal"
+#define MyAppExeName "ClicVocal.exe"
 
 [Setup]
-AppId={{8F3B2A1C-4D9E-4B7A-9C12-5E8F7A6B3D10}
+AppId={{8F4B2C91-3D7E-4A1B-9C5E-7A2F1D8E4B60}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} v{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={localappdata}\Programs\DeclencheurVocalWebAurion
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}
+AppUpdatesURL={#MyAppURL}
+DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
-DisableProgramGroupPage=yes
+AllowNoIcons=yes
 PrivilegesRequired=lowest
 OutputDir=Output
-OutputBaseFilename=Setup_DeclencheurVocal_WebAurion
+OutputBaseFilename=Setup_{#MyAppName}_v{#MyAppVersion}
 SetupIconFile=icone.ico
-UninstallDisplayIcon={app}\{#MyAppExeName}
-Compression=lzma2/ultra64
+Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=yes
+UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
@@ -32,7 +36,7 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "dist\DeclencheurVocal\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\ClicVocal\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
