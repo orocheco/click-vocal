@@ -1,9 +1,9 @@
-#define MyAppName "ClicVocal"
+﻿#define MyAppName "ClicVocal"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.0"
+  #define MyAppVersion "2.0.0"
 #endif
 #define MyAppPublisher "orocheco"
-#define MyAppURL "https://github.com/orocheco/isen-click-vocal"
+#define MyAppURL "https://github.com"
 #define MyAppExeName "ClicVocal.exe"
 
 [Setup]
@@ -31,6 +31,7 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -40,7 +41,7 @@ Source: "dist\ClicVocal\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdir
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\Désinstaller {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]

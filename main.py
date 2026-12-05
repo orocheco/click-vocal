@@ -1,4 +1,4 @@
-import os
+﻿import os
 import re
 import sys
 import ssl
@@ -6,7 +6,10 @@ import time
 import wave
 import json
 import queue
+import locale
+import shutil
 import winreg
+import zipfile
 import tempfile
 import threading
 import subprocess
@@ -21,20 +24,12 @@ import pyautogui
 import pystray
 from PIL import Image, ImageDraw
 from pynput import mouse, keyboard
+from locales import MODELES_VOSK, MOTS_PRESETS, TRADUCTIONS
 
-VERSION_ACTUELLE = "1.9.2"
+VERSION_ACTUELLE = "2.0.0"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-
-MOTS_DISPONIBLES = {
-    "photo": ["photo"],
-    "isen": ["isen", "isène", "is en", "zen"],
-    "sourire": ["sourire"],
-    "calypso": ["calypso", "calipso", "cali pso"],
-    "imothep": ["imothep", "imhotep", "immo tep"],
-    "caroline": ["caroline", "caro line"]
-}
 
 MAP_TOUCHES = {
     "Return": "enter", "KP_Enter": "enter",
@@ -110,6 +105,7 @@ class ClicVocalApp:
 
         self.ecoute_active = False
         self.model = None
+        self.langue_modele_charge = None
         self.q = queue.Queue()
         self.tray_icon = None
         self.fenetre_parametres = None
@@ -125,22 +121,125 @@ class ClicVocalApp:
         self.root.protocol("WM_DELETE_WINDOW", self.quitter_application)
 
         threading.Thread(target=self.prechauffer_audio, daemon=True).start()
-        threading.Thread(target=self.charger_modele, daemon=True).start()
+        threading.Thread(target=self.charger_modele, args=(self.config["langue"],), daemon=True).start()
         self.verifier_mise_a_jour(silencieux=True)
 
-    # --- CONFIGURATION & REGISTRE ---
+    def t(self, cle, **kwargs):
+        lang = self.config.get("langue", "fr")
+        dictionnaire = TRADUCTIONS.get(lang, TRADUCTIONS["fr"])
+        texte = dictionnaire.get(cle, TRADUCTIONS["fr"].get(cle, cle))
+        return texte.format(**kwargs) if kwargs else texte
+
+    def detecter_langue_windows(self):
+        try:
+            lang_sys = locale.getlocale()[0] or locale.getdefaultlocale()[0] or ""
+            if lang_sys.lower().startswith("en"):
+                return "en"
+        except Exception:
+            pass
+        return "fr"
+
+    def obtenir_dossier_modeles_appdata(self):
+        base = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
+        dossier = os.path.join(base, "ClicVocal", "models")
+        os.makedirs(dossier, exist_ok=True)
+        return dossier
+
+    def trouver_chemin_modele(self, lang):
+        chemin_app = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+        if lang == "fr":
+            p_default = os.path.join(chemin_app, "model")
+            if os.path.isdir(p_default):
+                return p_default
+        p_bundled = os.path.join(chemin_app, "models", lang)
+        if os.path.isdir(p_bundled):
+            return p_bundled
+        p_appdata = os.path.join(self.obtenir_dossier_modeles_appdata(), lang)
+        if os.path.isdir(p_appdata):
+            return p_appdata
+        return None
+
+    def verifier_ou_telecharger_modele(self, lang, parent_win=None):
+        if self.trouver_chemin_modele(lang):
+            return True
+        info = MODELES_VOSK.get(lang)
+        if not info:
+            return False
+
+        dl_win = tk.Toplevel(parent_win or self.root)
+        dl_win.title(self.t("dl_title"))
+        dl_win.geometry("360x130")
+        dl_win.resizable(False, False)
+        dl_win.transient(parent_win or self.root)
+        dl_win.grab_set()
+        dl_win.wm_attributes("-topmost", True)
+        dl_win.protocol("WM_DELETE_WINDOW", lambda: None)
+
+        nom_lang = "English" if lang == "en" else "Français"
+        lbl = tk.Label(dl_win, text=self.t("dl_msg", lang=nom_lang), font=("Segoe UI", 9))
+        lbl.pack(pady=(15, 10))
+        pb = ttk.Progressbar(dl_win, orient="horizontal", length=300, mode="determinate", maximum=100)
+        pb.pack(pady=(0, 15))
+
+        succes = [False]
+        erreur_msg = [""]
+        def _worker():
+            zip_temp = os.path.join(tempfile.gettempdir(), f"vosk_{lang}.zip")
+            dossier_dest = os.path.join(self.obtenir_dossier_modeles_appdata(), lang)
+            dossier_temp_ext = os.path.join(tempfile.gettempdir(), f"vosk_ext_{lang}")
+            try:
+                with self.ouvrir_url(info["url"], timeout=60) as resp:
+                    total = int(resp.headers.get("Content-Length", 0))
+                    recu = 0
+                    with open(zip_temp, "wb") as f:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            recu += len(chunk)
+                            if total > 0:
+                                pct = int((recu / total) * 100)
+                                self.root.after(0, lambda v=pct: pb.configure(value=v))
+
+                self.root.after(0, lambda: (
+                    lbl.config(text=self.t("dl_extract")),
+                    pb.configure(mode="indeterminate"),
+                    pb.start(10)
+                ))
+
+                if os.path.exists(dossier_temp_ext):
+                    shutil.rmtree(dossier_temp_ext, ignore_errors=True)
+                with zipfile.ZipFile(zip_temp, "r") as zf:
+                    zf.extractall(dossier_temp_ext)
+
+                dossier_extrait = os.path.join(dossier_temp_ext, info["dossier_zip"])
+                if os.path.exists(dossier_dest):
+                    shutil.rmtree(dossier_dest, ignore_errors=True)
+                shutil.move(dossier_extrait, dossier_dest)
+                succes[0] = True
+            except Exception as e:
+                erreur_msg[0] = str(e)
+            finally:
+                if os.path.exists(zip_temp):
+                    os.remove(zip_temp)
+                if os.path.exists(dossier_temp_ext):
+                    shutil.rmtree(dossier_temp_ext, ignore_errors=True)
+                self.root.after(0, dl_win.destroy)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self.root.wait_window(dl_win)
+
+        if not succes[0]:
+            messagebox.showerror(self.t("err_title"), self.t("dl_err", err=erreur_msg[0]), parent=parent_win or self.root)
+        return succes[0]
+
     def charger_config_registre(self):
+        lang_defaut = self.detecter_langue_windows()
         config = {
-            "micro": "",
-            "mot": "photo",
-            "type_action": "souris",
-            "valeur_action": "right",
-            "delai": 0.0,
-            "wav_path": "",
-            "topmost": True,
-            "pos_fixe": False,
-            "pos_x": 0,
-            "pos_y": 0,
+            "langue": lang_defaut, "micro": "", "mot": "photo",
+            "type_action": "souris", "valeur_action": "right", "delai": 0.0,
+            "wav_path": "", "topmost": True, "pos_fixe": False, "pos_x": 0, "pos_y": 0,
             "macro": [
                 {"type": "souris", "valeur": "right", "label": "Clic Droit"},
                 {"type": "pause", "valeur": 1.0, "label": "Pause (1.0 s)"},
@@ -150,28 +249,21 @@ class ClicVocalApp:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH) as cle:
                 for k, reg_name, caster in [
-                    ("micro", "Micro", str),
-                    ("mot", "Mot", str),
-                    ("type_action", "TypeAction", str),
-                    ("delai", "Delai", float),
-                    ("wav_path", "WavPath", str),
-                    ("topmost", "Topmost", lambda v: bool(int(v))),
-                    ("pos_fixe", "PosFixe", lambda v: bool(int(v))),
-                    ("pos_x", "PosX", int),
-                    ("pos_y", "PosY", int),
+                    ("langue", "Langue", str), ("micro", "Micro", str), ("mot", "Mot", str),
+                    ("type_action", "TypeAction", str), ("delai", "Delai", float), ("wav_path", "WavPath", str),
+                    ("topmost", "Topmost", lambda v: bool(int(v))), ("pos_fixe", "PosFixe", lambda v: bool(int(v))),
+                    ("pos_x", "PosX", int), ("pos_y", "PosY", int),
                 ]:
                     try:
                         val, _ = winreg.QueryValueEx(cle, reg_name)
                         config[k] = caster(val)
                     except FileNotFoundError:
                         pass
-
                 try:
                     raw_val, _ = winreg.QueryValueEx(cle, "ValeurAction")
                     config["valeur_action"] = json.loads(raw_val) if config["type_action"] == "clavier" else raw_val
                 except FileNotFoundError:
                     pass
-
                 try:
                     raw_macro, _ = winreg.QueryValueEx(cle, "Macro")
                     config["macro"] = json.loads(raw_macro)
@@ -180,15 +272,17 @@ class ClicVocalApp:
         except FileNotFoundError:
             pass
 
-        if config["mot"] not in MOTS_DISPONIBLES:
+        if config["langue"] not in TRADUCTIONS:
+            config["langue"] = "fr"
+        if not config["mot"] or not config["mot"].strip():
             config["mot"] = "photo"
         if config["wav_path"] and not os.path.isfile(config["wav_path"]):
             config["wav_path"] = ""
         return config
-
     def sauvegarder_config_registre(self):
         try:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, REG_PATH) as cle:
+                winreg.SetValueEx(cle, "Langue", 0, winreg.REG_SZ, str(self.config["langue"]))
                 winreg.SetValueEx(cle, "Micro", 0, winreg.REG_SZ, str(self.config["micro"]))
                 winreg.SetValueEx(cle, "Mot", 0, winreg.REG_SZ, str(self.config["mot"]))
                 winreg.SetValueEx(cle, "TypeAction", 0, winreg.REG_SZ, str(self.config["type_action"]))
@@ -224,9 +318,8 @@ class ClicVocalApp:
                     except FileNotFoundError:
                         pass
         except Exception as e:
-            messagebox.showerror("Erreur", f"Impossible de modifier le démarrage Windows :\n{e}")
+            messagebox.showerror(self.t("err_title"), self.t("err_startup", err=e))
 
-    # --- ICONE & TRAY ---
     def appliquer_icone(self):
         chemin_base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
         chemin_ico = os.path.join(chemin_base, "icone.ico")
@@ -248,21 +341,24 @@ class ClicVocalApp:
         draw.rectangle((30, 36, 34, 46), fill=(255, 255, 255, 255))
         return img
 
-    def initialiser_tray(self):
-        menu = pystray.Menu(
-            pystray.MenuItem("Afficher ClicVocal", self.restaurer_fenetre, default=True),
-            pystray.MenuItem("Démarrer / Arrêter la capture", lambda: self.root.after(0, self.basculer_ecoute)),
-            pystray.MenuItem("Paramètres", lambda: self.root.after(0, self.ouvrir_parametres)),
+    def construire_menu_tray(self):
+        return pystray.Menu(
+            pystray.MenuItem(self.t("tray_show"), self.restaurer_fenetre, default=True),
+            pystray.MenuItem(self.t("tray_toggle"), lambda: self.root.after(0, self.basculer_ecoute)),
+            pystray.MenuItem(self.t("tray_params"), lambda: self.root.after(0, self.ouvrir_parametres)),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quitter", lambda: self.root.after(0, self.quitter_application))
+            pystray.MenuItem(self.t("tray_quit"), lambda: self.root.after(0, self.quitter_application))
         )
-        self.tray_icon = pystray.Icon("ClicVocal", self.generer_image_tray(False), "ClicVocal (En pause)", menu)
+
+    def initialiser_tray(self):
+        self.tray_icon = pystray.Icon("ClicVocal", self.generer_image_tray(False), self.t("tray_paused"), self.construire_menu_tray())
         threading.Thread(target=self.tray_icon.run, daemon=True).start()
 
     def mettre_a_jour_tray(self):
         if self.tray_icon:
             self.tray_icon.icon = self.generer_image_tray(self.ecoute_active)
-            self.tray_icon.title = f"ClicVocal (Actif : '{self.config['mot'].upper()}')" if self.ecoute_active else "ClicVocal (En pause)"
+            self.tray_icon.menu = self.construire_menu_tray()
+            self.tray_icon.title = self.t("tray_active", mot=self.config["mot"].upper()) if self.ecoute_active else self.t("tray_paused")
 
     def sur_reduction_fenetre(self, event):
         if event.widget == self.root and self.root.state() == "iconic":
@@ -276,36 +372,47 @@ class ClicVocalApp:
         self.root.state("normal")
         self.root.lift()
         self.appliquer_topmost()
-
-    # --- INTERFACE PRINCIPALE ---
     def creer_interface_principale(self):
-        menubar = tk.Menu(self.root)
-        menubar.add_command(label="⚙ Paramètres", command=self.ouvrir_parametres)
-        self.root.config(menu=menubar)
+        self.menubar = tk.Menu(self.root)
+        self.menubar.add_command(label=self.t("menu_params"), command=self.ouvrir_parametres)
+        self.root.config(menu=self.menubar)
 
         frame = tk.Frame(self.root, padx=20, pady=15)
         frame.pack(fill="both", expand=True)
 
         self.btn_action = tk.Button(
-            frame,
-            text="Chargement...",
-            font=("Segoe UI", 12, "bold"),
-            bg="#cccccc",
-            fg="white",
-            state="disabled",
-            height=2,
-            width=26,
-            cursor="hand2",
-            command=self.basculer_ecoute
+            frame, text=self.t("btn_loading"), font=("Segoe UI", 12, "bold"),
+            bg="#cccccc", fg="white", state="disabled", height=2, width=26,
+            cursor="hand2", command=self.basculer_ecoute
         )
         self.btn_action.pack(pady=(5, 10))
-        ToolTip(self.btn_action, "Démarre ou arrête l'écoute du mot déclencheur")
+        self.tip_btn_action = ToolTip(self.btn_action, self.t("tip_btn_action"))
 
         self.lbl_resume = tk.Label(frame, text=self.texte_resume(), font=("Segoe UI", 9), fg="#444444")
         self.lbl_resume.pack()
 
-        self.lbl_statut = tk.Label(frame, text="Initialisation du moteur vocal...", font=("Segoe UI", 9, "bold"), fg="gray")
+        self.lbl_statut = tk.Label(frame, text=self.t("status_init"), font=("Segoe UI", 9, "bold"), fg="gray")
         self.lbl_statut.pack(pady=(8, 0))
+
+    def rafraichir_interface_langue(self):
+        self.menubar = tk.Menu(self.root)
+        self.menubar.add_command(label=self.t("menu_params"), command=self.ouvrir_parametres)
+        self.root.config(menu=self.menubar)
+
+        self.tip_btn_action.text = self.t("tip_btn_action")
+        self.lbl_resume.config(text=self.texte_resume())
+
+        if self.model is None:
+            self.btn_action.config(text=self.t("btn_loading"))
+            self.lbl_statut.config(text=self.t("status_init"), fg="gray")
+        elif self.ecoute_active:
+            self.btn_action.config(text=self.t("btn_stop"))
+            self.lbl_statut.config(text=self.t("status_listening", mot=self.config["mot"].upper()), fg="#0056b3")
+        else:
+            self.btn_action.config(text=self.t("btn_start"))
+            self.lbl_statut.config(text=self.t("status_ready"), fg="#28a745")
+
+        self.mettre_a_jour_tray()
 
     def texte_resume(self):
         mot = self.config["mot"].upper()
@@ -313,17 +420,16 @@ class ClicVocalApp:
         v = self.config["valeur_action"]
         if t == "macro":
             nb = len(self.config.get("macro", []))
-            act = f"Macro ({nb} étape{'s' if nb > 1 else ''})"
+            act = self.t("macro_steps", nb=nb, s="s" if nb > 1 else "")
         elif t == "souris":
-            noms = {"right": "Clic Droit", "left": "Clic Gauche", "double": "Double-Clic"}
-            act = noms.get(v, "Clic Droit") if isinstance(v, str) else "Clic Droit"
+            noms = {"right": self.t("act_right"), "left": self.t("act_left"), "double": self.t("act_double")}
+            act = noms.get(v, self.t("act_right")) if isinstance(v, str) else self.t("act_right")
             if self.config.get("pos_fixe"):
                 act += f" ({self.config['pos_x']},{self.config['pos_y']})"
         else:
             act = "+".join(k.upper() for k in v) if isinstance(v, list) else str(v).upper()
-        return f"Mot : « {mot} »  |  Action : {act}"
+        return self.t("summary_fmt", mot=mot, act=act)
 
-    # --- FENÊTRE PARAMÈTRES ---
     def ouvrir_parametres(self):
         if self.fenetre_parametres and self.fenetre_parametres.winfo_exists():
             self.fenetre_parametres.lift()
@@ -331,17 +437,25 @@ class ClicVocalApp:
 
         win = tk.Toplevel(self.root)
         self.fenetre_parametres = win
-        win.title("Paramètres - ClicVocal")
-        win.geometry("450x575")
+        win.title(self.t("win_params_title"))
+        win.geometry("450x625")
         win.resizable(False, False)
         win.transient(self.root)
         win.wm_attributes("-topmost", True)
 
-        frame = tk.Frame(win, padx=18, pady=12)
+        frame = tk.Frame(win, padx=18, pady=10)
         frame.pack(fill="both", expand=True)
 
-        # 1. Microphone + Actualiser + Vu-mètre
-        tk.Label(frame, text="Microphone :", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        f_lang = tk.Frame(frame)
+        f_lang.pack(fill="x", pady=(0, 8))
+        tk.Label(f_lang, text=self.t("lbl_lang"), font=("Segoe UI", 9, "bold")).pack(side="left")
+
+        lang_options = {"Français": "fr", "English": "en"}
+        lang_reverse = {v: k for k, v in lang_options.items()}
+        combo_lang = ttk.Combobox(f_lang, state="readonly", values=list(lang_options.keys()), width=18)
+        combo_lang.set(lang_reverse.get(self.config["langue"], "Français"))
+        combo_lang.pack(side="right")
+        tk.Label(frame, text=self.t("lbl_mic"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
         f_mic = tk.Frame(frame)
         f_mic.pack(fill="x", pady=(3, 4))
 
@@ -367,12 +481,11 @@ class ClicVocalApp:
 
         btn_ref = tk.Button(f_mic, text="↻", font=("Segoe UI", 10, "bold"), width=3, command=rafraichir_micros)
         btn_ref.pack(side="right", padx=(6, 0))
-        ToolTip(btn_ref, "Actualiser la liste des microphones")
+        ToolTip(btn_ref, self.t("tip_refresh_mic"))
 
-        # Vu-mètre audio
         f_vu = tk.Frame(frame)
-        f_vu.pack(fill="x", pady=(0, 10))
-        tk.Label(f_vu, text="Niveau :", font=("Segoe UI", 8), fg="gray").pack(side="left")
+        f_vu.pack(fill="x", pady=(0, 8))
+        tk.Label(f_vu, text=self.t("lbl_level"), font=("Segoe UI", 8), fg="gray").pack(side="left")
         barre_vu = ttk.Progressbar(f_vu, orient="horizontal", length=340, mode="determinate", maximum=100)
         barre_vu.pack(side="right", fill="x", expand=True, padx=(8, 0))
 
@@ -397,29 +510,30 @@ class ClicVocalApp:
 
         threading.Thread(target=boucle_vumetre, daemon=True).start()
 
-        # 2. Mot déclencheur
-        tk.Label(frame, text="Mot déclencheur :", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        combo_mot = ttk.Combobox(frame, state="readonly", values=list(MOTS_DISPONIBLES.keys()), width=54)
+        tk.Label(frame, text=self.t("lbl_word"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        presets_mots = list(MOTS_PRESETS.get(self.config["langue"], MOTS_PRESETS["fr"]).keys())
+        combo_mot = ttk.Combobox(frame, state="normal", values=presets_mots, width=54)
         combo_mot.set(self.config["mot"])
-        combo_mot.pack(fill="x", pady=(3, 10))
+        combo_mot.pack(fill="x", pady=(3, 8))
 
-        # 3. Action / Binding / Macro
-        tk.Label(frame, text="Action à exécuter :", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        def sur_changement_langue(e=None):
+            nouvelle_lang = lang_options.get(combo_lang.get(), "fr")
+            nouveaux_presets = list(MOTS_PRESETS.get(nouvelle_lang, MOTS_PRESETS["fr"]).keys())
+            combo_mot["values"] = nouveaux_presets
+
+        combo_lang.bind("<<ComboboxSelected>>", sur_changement_langue)
+
+        tk.Label(frame, text=self.t("lbl_action"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
         f_act = tk.Frame(frame)
         f_act.pack(fill="x", pady=(3, 6))
 
         presets = [
-            "Souris : Clic Droit",
-            "Souris : Clic Gauche",
-            "Souris : Double-Clic",
-            "Clavier : Entrée",
-            "Clavier : Espace",
-            "Clavier : Raccourci personnalisé...",
-            "Macro : Enchaînement / Enregistrement..."
+            self.t("preset_right"), self.t("preset_left"), self.t("preset_double"),
+            self.t("preset_enter"), self.t("preset_space"),
+            self.t("preset_custom_key"), self.t("preset_macro")
         ]
         combo_act = ttk.Combobox(f_act, state="readonly", values=presets, width=38)
         combo_act.pack(side="left", fill="x", expand=True)
-
         t_act = self.config["type_action"]
         v_act = self.config["valeur_action"]
         if t_act == "macro":
@@ -440,9 +554,9 @@ class ClicVocalApp:
         def maj_label_action():
             if self.config["type_action"] == "macro":
                 nb = len(self.config.get("macro", []))
-                lbl_touche.config(text=f"Macro active : {nb} étape(s) configurée(s)", fg="#0056b3")
+                lbl_touche.config(text=self.t("lbl_macro_active", nb=nb), fg="#0056b3")
             elif self.config["type_action"] == "clavier" and isinstance(self.config["valeur_action"], list):
-                lbl_touche.config(text=f"Touche active : [{' + '.join(k.upper() for k in self.config['valeur_action'])}]", fg="#0056b3")
+                lbl_touche.config(text=self.t("lbl_key_active", keys=" + ".join(k.upper() for k in self.config["valeur_action"])), fg="#0056b3")
             else:
                 lbl_touche.config(text="")
 
@@ -455,12 +569,12 @@ class ClicVocalApp:
             else:
                 combo_act.current(5)
                 self.capturer_touche_flag = True
-                lbl_touche.config(text="🔴 Appuyez maintenant sur une touche ou combinaison...", fg="#dc3545")
+                lbl_touche.config(text=self.t("lbl_press_key"), fg="#dc3545")
                 win.focus_force()
 
-        btn_bind = tk.Button(f_act, text="⚙ Config.", font=("Segoe UI", 8, "bold"), command=configurer_action_speciale)
+        btn_bind = tk.Button(f_act, text=self.t("btn_config"), font=("Segoe UI", 8, "bold"), command=configurer_action_speciale)
         btn_bind.pack(side="right", padx=(6, 0))
-        ToolTip(btn_bind, "Définir un raccourci clavier ou enregistrer/éditer la macro")
+        ToolTip(btn_bind, self.t("tip_config"))
 
         def sur_select_action(e=None):
             idx = combo_act.current()
@@ -504,119 +618,132 @@ class ClicVocalApp:
             maj_label_action()
 
         win.bind("<KeyPress>", sur_touche)
-
-        # 4. Coordonnées fixes de clic
         f_pos = tk.Frame(frame)
-        f_pos.pack(fill="x", pady=(2, 10))
+        f_pos.pack(fill="x", pady=(2, 8))
         var_pos = tk.BooleanVar(value=self.config["pos_fixe"])
-        chk_pos = tk.Checkbutton(f_pos, text=f"Cliquer à position fixe ({self.config['pos_x']}, {self.config['pos_y']})", variable=var_pos)
+        chk_pos = tk.Checkbutton(f_pos, text=self.t("chk_fixed_pos", x=self.config["pos_x"], y=self.config["pos_y"]), variable=var_pos)
         chk_pos.pack(side="left")
 
         def cibler_position():
             btn_cible.config(state="disabled")
             def decompte():
                 for s in (3, 2, 1):
-                    self.root.after(0, lambda sec=s: btn_cible.config(text=f"Placez la souris ({sec}s)..."))
+                    self.root.after(0, lambda sec=s: btn_cible.config(text=self.t("btn_target_wait", s=sec)))
                     time.sleep(1)
                 x, y = pyautogui.position()
                 self.config["pos_x"], self.config["pos_y"] = x, y
                 var_pos.set(True)
                 self.root.after(0, lambda: (
-                    chk_pos.config(text=f"Cliquer à position fixe ({x}, {y})"),
-                    btn_cible.config(text="🎯 Cibler (3s)", state="normal")
+                    chk_pos.config(text=self.t("chk_fixed_pos", x=x, y=y)),
+                    btn_cible.config(text=self.t("btn_target"), state="normal")
                 ))
             threading.Thread(target=decompte, daemon=True).start()
 
-        btn_cible = tk.Button(f_pos, text="🎯 Cibler (3s)", font=("Segoe UI", 8, "bold"), command=cibler_position)
+        btn_cible = tk.Button(f_pos, text=self.t("btn_target"), font=("Segoe UI", 8, "bold"), command=cibler_position)
         btn_cible.pack(side="right")
-        ToolTip(btn_cible, "Mémorise la position de votre souris après 3 secondes")
+        ToolTip(btn_cible, self.t("tip_target"))
 
-        # 5. Délai + Son WAV
         f_delai = tk.Frame(frame)
         f_delai.pack(fill="x", pady=(0, 8))
-        tk.Label(f_delai, text="Délai avant action (sec) :", font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(f_delai, text=self.t("lbl_delay"), font=("Segoe UI", 9, "bold")).pack(side="left")
         spin_delai = tk.Spinbox(f_delai, from_=0.0, to=10.0, increment=0.5, width=6, format="%.1f")
         spin_delai.delete(0, "end")
         spin_delai.insert(0, f"{self.config['delai']:.1f}")
         spin_delai.pack(side="right")
 
-        tk.Label(frame, text="Son de confirmation (.wav) :", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        tk.Label(frame, text=self.t("lbl_wav"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
         f_wav = tk.Frame(frame)
-        f_wav.pack(fill="x", pady=(3, 10))
-        lbl_wav = tk.Label(f_wav, text=os.path.basename(self.config["wav_path"]) if self.config["wav_path"] else "Bip intégré par défaut", fg="#444", anchor="w", width=34)
+        f_wav.pack(fill="x", pady=(3, 8))
+        lbl_wav = tk.Label(f_wav, text=os.path.basename(self.config["wav_path"]) if self.config["wav_path"] else self.t("lbl_wav_default"), fg="#444", anchor="w", width=34)
         lbl_wav.pack(side="left")
 
         def choisir_wav():
-            p = filedialog.askopenfilename(parent=win, title="Choisir un fichier audio WAV", filetypes=[("Fichiers WAV", "*.wav")])
+            p = filedialog.askopenfilename(parent=win, title=self.t("dlg_wav_title"), filetypes=[(self.t("dlg_wav_filter"), "*.wav")])
             if p:
                 self.config["wav_path"] = p
                 lbl_wav.config(text=os.path.basename(p))
 
         def effacer_wav():
             self.config["wav_path"] = ""
-            lbl_wav.config(text="Bip intégré par défaut")
+            lbl_wav.config(text=self.t("lbl_wav_default"))
 
         tk.Button(f_wav, text="▶", width=3, command=lambda: threading.Thread(target=self.jouer_son_confirmation, daemon=True).start()).pack(side="right", padx=(2, 0))
         tk.Button(f_wav, text="✖", width=3, command=effacer_wav).pack(side="right", padx=(2, 0))
         tk.Button(f_wav, text="📁", width=3, command=choisir_wav).pack(side="right")
 
-        # 6. Options système
         var_top = tk.BooleanVar(value=self.config["topmost"])
-        tk.Checkbutton(frame, text="Garder ClicVocal toujours au premier plan", variable=var_top).pack(anchor="w")
+        tk.Checkbutton(frame, text=self.t("chk_topmost"), variable=var_top).pack(anchor="w")
 
         var_run = tk.BooleanVar(value=self.est_au_demarrage_windows())
-        tk.Checkbutton(frame, text="Lancer automatiquement au démarrage de Windows", variable=var_run).pack(anchor="w", pady=(2, 10))
+        tk.Checkbutton(frame, text=self.t("chk_autostart"), variable=var_run).pack(anchor="w", pady=(2, 8))
 
-        # 7. Validation & Mises à jour
         def enregistrer_et_fermer():
+            mot_saisi = combo_mot.get().strip().lower()
+            if not mot_saisi:
+                messagebox.showwarning(self.t("err_title"), self.t("err_empty_word"), parent=win)
+                return
+
+            nouvelle_lang = lang_options.get(combo_lang.get(), "fr")
+            if nouvelle_lang != self.langue_modele_charge:
+                if not self.verifier_ou_telecharger_modele(nouvelle_lang, parent_win=win):
+                    return
+
             self.vumetre_actif = False
+            self.config["langue"] = nouvelle_lang
             self.config["micro"] = combo_mic.get()
-            self.config["mot"] = combo_mot.get()
+            self.config["mot"] = mot_saisi
             try:
                 self.config["delai"] = max(0.0, float(spin_delai.get()))
             except ValueError:
                 self.config["delai"] = 0.0
             self.config["pos_fixe"] = var_pos.get()
             self.config["topmost"] = var_top.get()
+
             self.definir_demarrage_windows(var_run.get())
             self.sauvegarder_config_registre()
             self.appliquer_topmost()
-            self.lbl_resume.config(text=self.texte_resume())
             win.destroy()
 
-        tk.Button(frame, text="✔ Enregistrer", font=("Segoe UI", 10, "bold"), bg="#28a745", fg="white", width=22, command=enregistrer_et_fermer).pack(pady=(2, 8))
+            if nouvelle_lang != self.langue_modele_charge:
+                if self.ecoute_active:
+                    self.basculer_ecoute()
+                self.model = None
+                self.btn_action.config(state="disabled", bg="#cccccc")
+                self.rafraichir_interface_langue()
+                threading.Thread(target=self.charger_modele, args=(nouvelle_lang,), daemon=True).start()
+            else:
+                self.rafraichir_interface_langue()
+
+        tk.Button(frame, text=self.t("btn_save"), font=("Segoe UI", 10, "bold"), bg="#28a745", fg="white", width=22, command=enregistrer_et_fermer).pack(pady=(2, 6))
 
         f_bas = tk.Frame(frame)
         f_bas.pack(fill="x", side="bottom")
-        tk.Label(f_bas, text=f"v{VERSION_ACTUELLE} • par orocheco", font=("Segoe UI", 8), fg="gray").pack(side="left")
-        tk.Button(f_bas, text="🔄 Mises à jour", font=("Segoe UI", 8), command=lambda: self.verifier_mise_a_jour(silencieux=False)).pack(side="right")
+        tk.Label(f_bas, text=self.t("lbl_footer", ver=VERSION_ACTUELLE), font=("Segoe UI", 8), fg="gray").pack(side="left")
+        tk.Button(f_bas, text=self.t("btn_updates"), font=("Segoe UI", 8), command=lambda: self.verifier_mise_a_jour(silencieux=False)).pack(side="right")
 
         win.protocol("WM_DELETE_WINDOW", enregistrer_et_fermer)
-
-    # --- ÉDITEUR & ENREGISTREUR DE MACRO (PYNPUT) ---
     def ouvrir_editeur_macro(self, parent, callback_maj):
         win = tk.Toplevel(parent)
-        win.title("Éditeur & Enregistreur de Macro")
+        win.title(self.t("win_macro_title"))
         win.geometry("460x490")
         win.resizable(False, False)
         win.transient(parent)
         win.grab_set()
         win.wm_attributes("-topmost", True)
 
-        # Zone d'enregistrement en direct
-        f_rec = tk.LabelFrame(win, text="Enregistrement en direct (Souris + Clavier)", padx=10, pady=8)
+        f_rec = tk.LabelFrame(win, text=self.t("grp_macro_rec"), padx=10, pady=8)
         f_rec.pack(fill="x", padx=15, pady=(10, 6))
 
         var_pauses = tk.BooleanVar(value=True)
-        tk.Checkbutton(f_rec, text="Inclure les pauses entre chaque action", variable=var_pauses).pack(anchor="w")
+        tk.Checkbutton(f_rec, text=self.t("chk_macro_pauses"), variable=var_pauses).pack(anchor="w")
 
-        lbl_rec = tk.Label(f_rec, text="Cliquez sur Enregistrer, faites vos actions, puis appuyez sur ÉCHAP.", font=("Segoe UI", 8), fg="#444")
+        lbl_rec = tk.Label(f_rec, text=self.t("lbl_macro_hint"), font=("Segoe UI", 8), fg="#444")
         lbl_rec.pack(anchor="w", pady=(2, 6))
 
-        btn_rec = tk.Button(f_rec, text="🔴 Enregistrer en direct (Échap pour arrêter)", bg="#dc3545", fg="white", font=("Segoe UI", 9, "bold"))
+        btn_rec = tk.Button(f_rec, text=self.t("btn_macro_rec"), bg="#dc3545", fg="white", font=("Segoe UI", 9, "bold"))
         btn_rec.pack(fill="x")
 
-        tk.Label(win, text="Étapes de la macro :", font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=15, pady=(6, 4))
+        tk.Label(win, text=self.t("lbl_macro_steps"), font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=15, pady=(6, 4))
 
         f_list = tk.Frame(win)
         f_list.pack(fill="both", expand=True, padx=15)
@@ -632,7 +759,7 @@ class ClicVocalApp:
         rafraichir()
 
         def demarrer_enregistrement():
-            btn_rec.config(state="disabled", text="⏳ Enregistrement en cours... (ÉCHAP pour stopper)")
+            btn_rec.config(state="disabled", text=self.t("btn_macro_rec_wait"))
             win.grab_release()
             win.withdraw()
             parent.withdraw()
@@ -647,10 +774,11 @@ class ClicVocalApp:
             def ajouter_pause_si_necessaire(maintenant):
                 dt = round(maintenant - dernier_temps[0], 1)
                 if var_pauses.get() and etapes_capturees and dt >= 0.2:
+                    val_p = min(dt, 10.0)
                     etapes_capturees.append({
                         "type": "pause",
-                        "valeur": min(dt, 10.0),
-                        "label": f"Pause ({min(dt, 10.0):.1f} s)"
+                        "valeur": val_p,
+                        "label": self.t("step_pause", s=f"{val_p:.1f}")
                     })
                 dernier_temps[0] = maintenant
 
@@ -661,9 +789,9 @@ class ClicVocalApp:
                     maintenant = time.time()
                     ajouter_pause_si_necessaire(maintenant)
                     if button == mouse.Button.left:
-                        etapes_capturees.append({"type": "souris", "valeur": "left", "x": int(x), "y": int(y), "label": f"Clic Gauche ({int(x)}, {int(y)})"})
+                        etapes_capturees.append({"type": "souris", "valeur": "left", "x": int(x), "y": int(y), "label": f"{self.t('step_left')} ({int(x)}, {int(y)})"})
                     elif button == mouse.Button.right:
-                        etapes_capturees.append({"type": "souris", "valeur": "right", "x": int(x), "y": int(y), "label": f"Clic Droit ({int(x)}, {int(y)})"})
+                        etapes_capturees.append({"type": "souris", "valeur": "right", "x": int(x), "y": int(y), "label": f"{self.t('step_right')} ({int(x)}, {int(y)})"})
 
             def normaliser_touche(key):
                 if key in (keyboard.Key.ctrl_l, keyboard.Key.ctrl_r):
@@ -680,7 +808,6 @@ class ClicVocalApp:
                         return chr(ord(c) + 96)
                     return c.lower()
                 return None
-
             def on_press(key):
                 if key == keyboard.Key.esc:
                     arret_event.set()
@@ -698,7 +825,7 @@ class ClicVocalApp:
                     etapes_capturees.append({
                         "type": "clavier",
                         "valeur": combo,
-                        "label": f"Touche [{' + '.join(k.upper() for k in combo)}]"
+                        "label": self.t("step_key", keys=" + ".join(k.upper() for k in combo))
                     })
 
             def on_release(key):
@@ -724,10 +851,10 @@ class ClicVocalApp:
                     if etapes_capturees:
                         self.config["macro"] = etapes_capturees
                         rafraichir()
-                        lbl_rec.config(text=f"✅ {len(etapes_capturees)} étape(s) enregistrée(s) !", fg="#28a745")
+                        lbl_rec.config(text=self.t("lbl_macro_done", nb=len(etapes_capturees)), fg="#28a745")
                     else:
-                        lbl_rec.config(text="Aucune action enregistrée.", fg="#dc3545")
-                    btn_rec.config(state="normal", text="🔴 Enregistrer en direct (Échap pour arrêter)")
+                        lbl_rec.config(text=self.t("lbl_macro_none"), fg="#dc3545")
+                    btn_rec.config(state="normal", text=self.t("btn_macro_rec"))
 
                 self.root.after(0, fin_enregistrement)
 
@@ -763,53 +890,40 @@ class ClicVocalApp:
         tk.Button(f_ctrl, text="↓", width=3, command=lambda: deplacer(1)).pack(pady=2)
         tk.Button(f_ctrl, text="🗑", width=3, fg="#dc3545", command=supprimer).pack(pady=(8, 2))
         tk.Button(f_ctrl, text="🧹", width=3, command=vider).pack(pady=2)
-
-        f_ajout = tk.LabelFrame(win, text="Ajouter manuellement une étape", padx=10, pady=6)
+        f_ajout = tk.LabelFrame(win, text=self.t("grp_macro_add"), padx=10, pady=6)
         f_ajout.pack(fill="x", padx=15, pady=8)
 
-        choix_etapes = [
-            "Clic Droit",
-            "Clic Gauche",
-            "Double-Clic",
-            "Touche Entrée",
-            "Barre Espace",
-            "Touche Tabulation",
-            "Pause 0.5 s",
-            "Pause 1.0 s",
-            "Pause 2.0 s",
-            "Pause 3.0 s"
-        ]
+        mapping = {
+            self.t("step_right"): {"type": "souris", "valeur": "right", "label": self.t("step_right")},
+            self.t("step_left"): {"type": "souris", "valeur": "left", "label": self.t("step_left")},
+            self.t("step_double"): {"type": "souris", "valeur": "double", "label": self.t("step_double")},
+            self.t("step_enter"): {"type": "clavier", "valeur": ["enter"], "label": self.t("step_key", keys="ENTER")},
+            self.t("step_space"): {"type": "clavier", "valeur": ["space"], "label": self.t("step_key", keys="SPACE")},
+            self.t("step_tab"): {"type": "clavier", "valeur": ["tab"], "label": self.t("step_key", keys="TAB")},
+            self.t("step_pause", s="0.5"): {"type": "pause", "valeur": 0.5, "label": self.t("step_pause", s="0.5")},
+            self.t("step_pause", s="1.0"): {"type": "pause", "valeur": 1.0, "label": self.t("step_pause", s="1.0")},
+            self.t("step_pause", s="2.0"): {"type": "pause", "valeur": 2.0, "label": self.t("step_pause", s="2.0")},
+            self.t("step_pause", s="3.0"): {"type": "pause", "valeur": 3.0, "label": self.t("step_pause", s="3.0")},
+        }
+        choix_etapes = list(mapping.keys())
         combo = ttk.Combobox(f_ajout, values=choix_etapes, state="readonly", width=30)
         combo.current(0)
         combo.pack(side="left", padx=(0, 8))
 
         def ajouter():
             c = combo.get()
-            mapping = {
-                "Clic Droit": {"type": "souris", "valeur": "right", "label": "Clic Droit"},
-                "Clic Gauche": {"type": "souris", "valeur": "left", "label": "Clic Gauche"},
-                "Double-Clic": {"type": "souris", "valeur": "double", "label": "Double-Clic"},
-                "Touche Entrée": {"type": "clavier", "valeur": ["enter"], "label": "Touche [ENTER]"},
-                "Barre Espace": {"type": "clavier", "valeur": ["space"], "label": "Barre [SPACE]"},
-                "Touche Tabulation": {"type": "clavier", "valeur": ["tab"], "label": "Touche [TAB]"},
-                "Pause 0.5 s": {"type": "pause", "valeur": 0.5, "label": "Pause (0.5 s)"},
-                "Pause 1.0 s": {"type": "pause", "valeur": 1.0, "label": "Pause (1.0 s)"},
-                "Pause 2.0 s": {"type": "pause", "valeur": 2.0, "label": "Pause (2.0 s)"},
-                "Pause 3.0 s": {"type": "pause", "valeur": 3.0, "label": "Pause (3.0 s)"},
-            }
-            self.config["macro"].append(mapping[c])
+            self.config["macro"].append(dict(mapping[c]))
             rafraichir()
 
-        tk.Button(f_ajout, text="+ Ajouter", bg="#28a745", fg="white", font=("Segoe UI", 9, "bold"), command=ajouter).pack(side="left")
+        tk.Button(f_ajout, text=self.t("btn_macro_add"), bg="#28a745", fg="white", font=("Segoe UI", 9, "bold"), command=ajouter).pack(side="left")
 
         def valider():
             self.config["type_action"] = "macro"
             callback_maj()
             win.destroy()
 
-        tk.Button(win, text="✔ Valider la Macro", bg="#0056b3", fg="white", font=("Segoe UI", 10, "bold"), command=valider).pack(pady=(0, 12))
+        tk.Button(win, text=self.t("btn_macro_save"), bg="#0056b3", fg="white", font=("Segoe UI", 10, "bold"), command=valider).pack(pady=(0, 12))
 
-    # --- AUDIO & RECONNAISSANCE VOCALE ---
     def lister_micros(self):
         micros = {}
         try:
@@ -859,40 +973,51 @@ class ClicVocalApp:
             sd.play(signal, sr, blocking=True)
         except Exception:
             pass
-
-    def charger_modele(self):
+    def charger_modele(self, lang="fr"):
         try:
-            chemin_base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
-            chemin_model = os.path.join(chemin_base, "model")
+            chemin_model = self.trouver_chemin_modele(lang)
+            if not chemin_model:
+                self.root.after(0, lambda: self.demander_telechargement_initial(lang))
+                return
             self.model = Model(chemin_model)
+            self.langue_modele_charge = lang
             self.root.after(0, self.modele_pret)
         except Exception as e:
             err = str(e)
-            self.root.after(0, lambda: messagebox.showerror("Erreur Modèle", f"Impossible de charger le modèle vocal :\n{err}"))
+            self.root.after(0, lambda: messagebox.showerror(self.t("err_model_title"), self.t("err_model", err=err)))
+
+    def demander_telechargement_initial(self, lang):
+        if self.verifier_ou_telecharger_modele(lang):
+            threading.Thread(target=self.charger_modele, args=(lang,), daemon=True).start()
+        elif lang != "fr" and self.trouver_chemin_modele("fr"):
+            self.config["langue"] = "fr"
+            self.sauvegarder_config_registre()
+            self.rafraichir_interface_langue()
+            threading.Thread(target=self.charger_modele, args=("fr",), daemon=True).start()
 
     def modele_pret(self):
-        self.btn_action.config(text="▶ DÉMARRER LA CAPTURE", bg="#28a745", state="normal")
-        self.lbl_statut.config(text="Prêt. Cliquez pour démarrer.", fg="#28a745")
+        self.btn_action.config(text=self.t("btn_start"), bg="#28a745", state="normal")
+        self.lbl_statut.config(text=self.t("status_ready"), fg="#28a745")
 
     def basculer_ecoute(self):
         if not self.ecoute_active:
             self.micros = self.lister_micros()
             if not self.micros:
-                messagebox.showerror("Microphone introuvable", "Aucun microphone détecté sur cet ordinateur.")
+                messagebox.showerror(self.t("err_no_mic_title"), self.t("err_no_mic"))
                 return
             if self.config["micro"] not in self.micros:
                 self.config["micro"] = next(iter(self.micros.keys()))
                 self.sauvegarder_config_registre()
 
             self.ecoute_active = True
-            self.btn_action.config(text="⏹ ARRÊTER LA CAPTURE", bg="#dc3545")
-            self.lbl_statut.config(text=f"🎤 Écoute active... Dites « {self.config['mot'].upper()} »", fg="#0056b3")
+            self.btn_action.config(text=self.t("btn_stop"), bg="#dc3545")
+            self.lbl_statut.config(text=self.t("status_listening", mot=self.config["mot"].upper()), fg="#0056b3")
             self.mettre_a_jour_tray()
             threading.Thread(target=self.boucle_ecoute, daemon=True).start()
         else:
             self.ecoute_active = False
-            self.btn_action.config(text="▶ DÉMARRER LA CAPTURE", bg="#28a745")
-            self.lbl_statut.config(text="Capture en pause.", fg="gray")
+            self.btn_action.config(text=self.t("btn_start"), bg="#28a745")
+            self.lbl_statut.config(text=self.t("status_paused"), fg="gray")
             self.mettre_a_jour_tray()
 
     def callback_audio(self, indata, frames, time_info, status):
@@ -927,7 +1052,7 @@ class ClicVocalApp:
         delai = float(self.config.get("delai", 0.0))
         if delai > 0:
             self.root.after(0, lambda: self.lbl_statut.config(
-                text=f"⏳ Mot « {mot_affiche} » détecté (action dans {delai:.1f}s)...", fg="#e67e22"
+                text=self.t("status_delay", mot=mot_affiche, delai=delai), fg="#e67e22"
             ))
             time.sleep(delai)
             if not self.ecoute_active:
@@ -945,14 +1070,24 @@ class ClicVocalApp:
             })
 
         self.root.after(0, lambda: self.lbl_statut.config(
-            text=f"✅ Mot « {mot_affiche} » détecté → Action exécutée !", fg="#28a745"
+            text=self.t("status_triggered", mot=mot_affiche), fg="#28a745"
         ))
+    def obtenir_variantes_mot(self, mot_principal):
+        lang = self.config.get("langue", "fr")
+        presets = MOTS_PRESETS.get(lang, MOTS_PRESETS["fr"])
+        mot_nettoye = mot_principal.strip().lower()
+        if mot_nettoye in presets:
+            return presets[mot_nettoye]
+        variantes = [mot_nettoye]
+        if "-" in mot_nettoye:
+            variantes.append(mot_nettoye.replace("-", " "))
+        return list(dict.fromkeys(variantes))
 
     def boucle_ecoute(self):
         try:
             device_id = self.micros[self.config["micro"]]
-            mot_principal = self.config["mot"]
-            variantes = MOTS_DISPONIBLES[mot_principal]
+            mot_principal = self.config["mot"].strip().lower()
+            variantes = self.obtenir_variantes_mot(mot_principal)
             vocabulaire = json.dumps(variantes + ["[unk]"], ensure_ascii=False)
             rec = KaldiRecognizer(self.model, 16000, vocabulaire)
 
@@ -963,7 +1098,7 @@ class ClicVocalApp:
                                    dtype="int16", channels=1, callback=self.callback_audio) as stream:
                 while self.ecoute_active:
                     if not stream.active:
-                        raise RuntimeError("Le microphone a été débranché.")
+                        raise RuntimeError(self.t("err_mic_unplugged"))
                     try:
                         data = self.q.get(timeout=0.2)
                     except queue.Empty:
@@ -983,11 +1118,10 @@ class ClicVocalApp:
             err = str(e)
             self.ecoute_active = False
             self.root.after(0, self.mettre_a_jour_tray)
-            self.root.after(0, lambda: self.btn_action.config(text="▶ DÉMARRER LA CAPTURE", bg="#28a745"))
-            self.root.after(0, lambda: self.lbl_statut.config(text="Erreur microphone.", fg="#dc3545"))
-            self.root.after(0, lambda: messagebox.showerror("Erreur Audio", f"Problème avec le microphone :\n{err}"))
+            self.root.after(0, lambda: self.btn_action.config(text=self.t("btn_start"), bg="#28a745"))
+            self.root.after(0, lambda: self.lbl_statut.config(text=self.t("status_mic_err"), fg="#dc3545"))
+            self.root.after(0, lambda: messagebox.showerror(self.t("err_audio_title"), self.t("err_audio", err=err)))
 
-    # --- MISES À JOUR SANS QUOTA API GITHUB ---
     def creer_contexte_ssl(self):
         ctx = ssl.create_default_context()
         ctx.load_default_certs()
@@ -1004,14 +1138,14 @@ class ClicVocalApp:
     def verifier_mise_a_jour(self, silencieux=True):
         def _tache():
             try:
-                url_releases = f"https://github.com/{GITHUB_REPO}/releases"
+                url_releases = f"https://github.com{GITHUB_REPO}/releases"
                 with self.ouvrir_url(url_releases) as resp:
                     html = resp.read().decode("utf-8", errors="ignore")
 
                 tags = re.findall(r"/releases/tag/v(\d+\.\d+\.\d+)", html)
                 if not tags:
                     if not silencieux:
-                        self.root.after(0, lambda: messagebox.showinfo("À jour", "Aucune mise à jour publiée sur GitHub pour le moment."))
+                        self.root.after(0, lambda: messagebox.showinfo(self.t("upd_uptodate_title"), self.t("upd_none")))
                     return
 
                 versions = [tuple(int(x) for x in t.split(".")) for t in set(tags)]
@@ -1020,28 +1154,27 @@ class ClicVocalApp:
                 tag_distant = ".".join(str(x) for x in v_dist)
 
                 if v_dist > v_loc:
-                    url_exe = f"https://github.com/{GITHUB_REPO}/releases/download/v{tag_distant}/Setup_ClicVocal_v{tag_distant}.exe"
+                    url_exe = f"https://github.com{GITHUB_REPO}/releases/download/v{tag_distant}/Setup_ClicVocal_v{tag_distant}.exe"
                     self.root.after(0, lambda: self.proposer_mise_a_jour(tag_distant, url_exe))
                 elif not silencieux:
-                    self.root.after(0, lambda: messagebox.showinfo("À jour", f"Vous utilisez déjà la dernière version (v{VERSION_ACTUELLE})."))
+                    self.root.after(0, lambda: messagebox.showinfo(self.t("upd_uptodate_title"), self.t("upd_latest", ver=VERSION_ACTUELLE)))
             except urllib.error.HTTPError as e:
                 if e.code == 404 and not silencieux:
-                    self.root.after(0, lambda: messagebox.showinfo("À jour", "Aucune mise à jour publiée sur GitHub pour le moment."))
+                    self.root.after(0, lambda: messagebox.showinfo(self.t("upd_uptodate_title"), self.t("upd_none")))
                 elif not silencieux:
                     code = e.code
-                    self.root.after(0, lambda: messagebox.showwarning("Vérification impossible", f"Erreur serveur GitHub ({code})."))
+                    self.root.after(0, lambda: messagebox.showwarning(self.t("upd_unavail_title"), self.t("upd_srv_err", code=code)))
             except Exception as e:
                 if not silencieux:
                     err = str(e)
-                    self.root.after(0, lambda: messagebox.showwarning("Vérification impossible", f"Impossible de contacter GitHub :\n{err}"))
+                    self.root.after(0, lambda: messagebox.showwarning(self.t("upd_unavail_title"), self.t("upd_net_err", err=err)))
 
         threading.Thread(target=_tache, daemon=True).start()
 
     def proposer_mise_a_jour(self, nouvelle_version, url_exe):
         rep = messagebox.askyesno(
-            "Mise à jour disponible",
-            f"Une nouvelle version de ClicVocal (v{nouvelle_version}) est disponible (actuelle : v{VERSION_ACTUELLE}).\n\n"
-            "Voulez-vous la télécharger et l'installer maintenant ?"
+            self.t("upd_avail_title"),
+            self.t("upd_avail_msg", new=nouvelle_version, cur=VERSION_ACTUELLE)
         )
         if rep:
             threading.Thread(target=self.telecharger_et_installer, args=(url_exe,), daemon=True).start()
@@ -1055,7 +1188,7 @@ class ClicVocalApp:
             self.root.after(0, self.quitter_application)
         except Exception as e:
             err = str(e)
-            self.root.after(0, lambda: messagebox.showerror("Erreur de mise à jour", f"Échec du téléchargement :\n{err}"))
+            self.root.after(0, lambda: messagebox.showerror(self.t("upd_dl_err_title"), self.t("upd_dl_err", err=err)))
 
     def quitter_application(self):
         self.ecoute_active = False

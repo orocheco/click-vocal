@@ -7,14 +7,14 @@ $mainContent = Get-Content "main.py" -Raw
 if ($mainContent -match 'VERSION_ACTUELLE\s*=\s*"([^"]+)"') {
     $Version = $Matches[1]
 } else {
-    $Version = "1.9.2"
+    $Version = "2.0.0"
 }
 Write-Host "Version detectee : v$Version" -ForegroundColor Green
 
-# 2. Telechargement du modele vocal Vosk s'il est absent
+# 2. Telechargement du modele vocal francais par defaut s'il est absent
 if (-not (Test-Path "model")) {
     Write-Host "Telechargement du modele vocal francais Vosk..." -ForegroundColor Yellow
-    curl.exe -L -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip
+    curl.exe -L -o model.zip https://alphacephei.com
     Expand-Archive -Path model.zip -DestinationPath . -Force
     Rename-Item -Path "vosk-model-small-fr-0.22" -NewName "model"
     Remove-Item "model.zip" -Force
