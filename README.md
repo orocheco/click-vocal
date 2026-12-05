@@ -10,6 +10,6 @@ Déclencheur vocal hors-ligne.
 
 ## Installation (Utilisateurs Windows)
 
-1. Téléchargez **`Setup_ClicVocal_vX.X.X.exe`** depuis la page [Releases](https://github.com/orocheco/isen-click-vocal/releases).
+1. Téléchargez **`Setup_ClicVocal_vX.X.X.exe`** depuis la page [Releases](https://github.com/orocheco/click-vocal/releases).
 2. Exécutez l'installeur (aucun droit administrateur requis).
 3. Lancez **ClicVocal** depuis le Bureau ou le Menu Démarrer, ouvrez **⚙ Paramètres** pour choisir votre microphone, votre mot déclencheur et l'action souhaitée, puis cliquez sur **▶ DÉMARRER LA CAPTURE**.
