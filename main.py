@@ -21,8 +21,8 @@ import pyautogui
 import pystray
 from PIL import Image, ImageDraw
 
-VERSION_ACTUELLE = "1.9.0"
-GITHUB_REPO = "orocheco/clic-vocal"
+VERSION_ACTUELLE = "1.9.1"
+GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
