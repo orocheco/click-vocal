@@ -15,7 +15,7 @@ import sounddevice as sd
 from vosk import Model, KaldiRecognizer
 import pyautogui
 
-VERSION_ACTUELLE = "1.4.0"
+VERSION_ACTUELLE = "1.4.1"
 GITHUB_REPO = "orocheco/isen-click-vocal"
 REG_PATH = r"Software\WebAurionClicVocal"
 
@@ -271,6 +271,18 @@ class ClicVocalApp:
                 elif not silencieux:
                     self.root.after(0, lambda: messagebox.showinfo(
                         "À jour", f"Vous utilisez déjà la dernière version (v{VERSION_ACTUELLE})."
+                    ))
+                    
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    if not silencieux:
+                        self.root.after(0, lambda: messagebox.showinfo(
+                            "À jour", "Aucune mise à jour publiée sur GitHub pour le moment."
+                        ))
+                elif not silencieux:
+                    code = e.code
+                    self.root.after(0, lambda: messagebox.showwarning(
+                        "Vérification impossible", f"Erreur serveur GitHub ({code})."
                     ))
             except Exception as e:
                 if not silencieux:
