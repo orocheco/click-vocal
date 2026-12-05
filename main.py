@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import ssl
 import time
@@ -6,7 +7,6 @@ import wave
 import json
 import queue
 import winreg
-import ctypes
 import tempfile
 import threading
 import subprocess
@@ -20,8 +20,9 @@ from vosk import Model, KaldiRecognizer
 import pyautogui
 import pystray
 from PIL import Image, ImageDraw
+from pynput import mouse, keyboard
 
-VERSION_ACTUELLE = "1.9.1"
+VERSION_ACTUELLE = "1.9.2"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -49,20 +50,25 @@ MAP_TOUCHES = {
 for i in range(1, 13):
     MAP_TOUCHES[f"F{i}"] = f"f{i}"
 
-VK_TO_PYAUTOGUI = {
-    0x08: "backspace", 0x09: "tab", 0x0D: "enter",
-    0x13: "pause", 0x1B: "esc", 0x20: "space",
-    0x21: "pageup", 0x22: "pagedown", 0x23: "end", 0x24: "home",
-    0x25: "left", 0x26: "up", 0x27: "right", 0x28: "down",
-    0x2D: "insert", 0x2E: "delete",
-    0x70: "f1", 0x71: "f2", 0x72: "f3", 0x73: "f4",
-    0x74: "f5", 0x75: "f6", 0x76: "f7", 0x77: "f8",
-    0x78: "f9", 0x79: "f10", 0x7A: "f11", 0x7B: "f12"
+PYNPUT_KEY_MAP = {
+    keyboard.Key.enter: "enter",
+    keyboard.Key.space: "space",
+    keyboard.Key.backspace: "backspace",
+    keyboard.Key.tab: "tab",
+    keyboard.Key.delete: "delete",
+    keyboard.Key.insert: "insert",
+    keyboard.Key.home: "home",
+    keyboard.Key.end: "end",
+    keyboard.Key.page_up: "pageup",
+    keyboard.Key.page_down: "pagedown",
+    keyboard.Key.up: "up",
+    keyboard.Key.down: "down",
+    keyboard.Key.left: "left",
+    keyboard.Key.right: "right",
 }
-for c in range(0x30, 0x3A):
-    VK_TO_PYAUTOGUI[c] = chr(c)
-for c in range(0x41, 0x5B):
-    VK_TO_PYAUTOGUI[c] = chr(c).lower()
+for i in range(1, 13):
+    if hasattr(keyboard.Key, f"f{i}"):
+        PYNPUT_KEY_MAP[getattr(keyboard.Key, f"f{i}")] = f"f{i}"
 
 
 class ToolTip:
@@ -108,7 +114,6 @@ class ClicVocalApp:
         self.tray_icon = None
         self.fenetre_parametres = None
         self.vumetre_actif = False
-        self.enregistrement_macro = False
 
         self.config = self.charger_config_registre()
         self.appliquer_icone()
@@ -455,7 +460,7 @@ class ClicVocalApp:
 
         btn_bind = tk.Button(f_act, text="⚙ Config.", font=("Segoe UI", 8, "bold"), command=configurer_action_speciale)
         btn_bind.pack(side="right", padx=(6, 0))
-        ToolTip(btn_bind, "Définir un raccourci clavier ou éditer/enregistrer une macro")
+        ToolTip(btn_bind, "Définir un raccourci clavier ou enregistrer/éditer la macro")
 
         def sur_select_action(e=None):
             idx = combo_act.current()
@@ -588,30 +593,28 @@ class ClicVocalApp:
 
         win.protocol("WM_DELETE_WINDOW", enregistrer_et_fermer)
 
-    # --- ÉDITEUR & ENREGISTREUR DE MACRO ---
+    # --- ÉDITEUR & ENREGISTREUR DE MACRO (PYNPUT) ---
     def ouvrir_editeur_macro(self, parent, callback_maj):
         win = tk.Toplevel(parent)
         win.title("Éditeur & Enregistreur de Macro")
-        win.geometry("460x480")
+        win.geometry("460x490")
         win.resizable(False, False)
         win.transient(parent)
         win.grab_set()
         win.wm_attributes("-topmost", True)
 
-        # Barre d'enregistrement en direct
-        f_rec = tk.LabelFrame(win, text="Enregistrement en temps réel", padx=10, pady=8)
+        # Zone d'enregistrement en direct
+        f_rec = tk.LabelFrame(win, text="Enregistrement en direct (Souris + Clavier)", padx=10, pady=8)
         f_rec.pack(fill="x", padx=15, pady=(10, 6))
 
         var_pauses = tk.BooleanVar(value=True)
-        tk.Checkbutton(f_rec, text="Inclure les pauses entre actions", variable=var_pauses).pack(anchor="w", pady=(0, 5))
+        tk.Checkbutton(f_rec, text="Inclure les pauses entre chaque action", variable=var_pauses).pack(anchor="w")
 
-        f_rec_btn = tk.Frame(f_rec)
-        f_rec_btn.pack(fill="x")
+        lbl_rec = tk.Label(f_rec, text="Cliquez sur Enregistrer, faites vos actions, puis appuyez sur ÉCHAP.", font=("Segoe UI", 8), fg="#444")
+        lbl_rec.pack(anchor="w", pady=(2, 6))
 
-        btn_rec = tk.Button(f_rec_btn, text="🔴 Enregistrer en direct", bg="#dc3545", fg="white", font=("Segoe UI", 9, "bold"), width=24)
-        btn_rec.pack(side="left")
-        lbl_rec = tk.Label(f_rec_btn, text="Appuyez sur ÉCHAP pour stopper", font=("Segoe UI", 8, "italic"), fg="gray")
-        lbl_rec.pack(side="right")
+        btn_rec = tk.Button(f_rec, text="🔴 Enregistrer en direct (Échap pour arrêter)", bg="#dc3545", fg="white", font=("Segoe UI", 9, "bold"))
+        btn_rec.pack(fill="x")
 
         tk.Label(win, text="Étapes de la macro :", font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=15, pady=(6, 4))
 
@@ -628,80 +631,109 @@ class ClicVocalApp:
 
         rafraichir()
 
-        def demarrer_enregistrement_direct():
-            if self.enregistrement_macro:
-                return
-            self.enregistrement_macro = True
-            btn_rec.config(state="disabled", text="⏺ Enregistrement (ÉCHAP = fin)")
-            lbl_rec.config(text="Effectuez vos clics et touches...", fg="#dc3545")
-            win.iconify()
-            parent.iconify()
+        def demarrer_enregistrement():
+            btn_rec.config(state="disabled", text="⏳ Enregistrement en cours... (ÉCHAP pour stopper)")
+            win.grab_release()
+            win.withdraw()
+            parent.withdraw()
+            self.root.withdraw()
 
-            def boucle_capture():
-                user32 = ctypes.windll.user32
-                etapes = []
-                dernier_t = time.time()
-                etats_prec = {}
-                vks = [0x01, 0x02, 0x1B] + list(VK_TO_PYAUTOGUI.keys())
+            etapes_capturees = []
+            dernier_temps = [time.time()]
+            modificateurs_actifs = set()
+            arret_event = threading.Event()
+            lock = threading.Lock()
 
-                # Purge des appuis initiaux (clic sur le bouton)
-                time.sleep(0.35)
-                for vk in vks:
-                    etats_prec[vk] = bool(user32.GetAsyncKeyState(vk) & 0x8000)
+            def ajouter_pause_si_necessaire(maintenant):
+                dt = round(maintenant - dernier_temps[0], 1)
+                if var_pauses.get() and etapes_capturees and dt >= 0.2:
+                    etapes_capturees.append({
+                        "type": "pause",
+                        "valeur": min(dt, 10.0),
+                        "label": f"Pause ({min(dt, 10.0):.1f} s)"
+                    })
+                dernier_temps[0] = maintenant
 
-                while self.enregistrement_macro:
-                    if user32.GetAsyncKeyState(0x1B) & 0x8000:  # Echap
-                        break
-
+            def on_click(x, y, button, pressed):
+                if not pressed or arret_event.is_set():
+                    return
+                with lock:
                     maintenant = time.time()
-                    for vk in vks:
-                        if vk == 0x1B:
-                            continue
-                        actif = bool(user32.GetAsyncKeyState(vk) & 0x8000)
-                        if actif and not etats_prec.get(vk, False):
-                            delta = round(maintenant - dernier_t, 1)
-                            if var_pauses.get() and delta >= 0.3 and etapes:
-                                etapes.append({"type": "pause", "valeur": delta, "label": f"Pause ({delta:.1f} s)"})
+                    ajouter_pause_si_necessaire(maintenant)
+                    if button == mouse.Button.left:
+                        etapes_capturees.append({"type": "souris", "valeur": "left", "x": int(x), "y": int(y), "label": f"Clic Gauche ({int(x)}, {int(y)})"})
+                    elif button == mouse.Button.right:
+                        etapes_capturees.append({"type": "souris", "valeur": "right", "x": int(x), "y": int(y), "label": f"Clic Droit ({int(x)}, {int(y)})"})
 
-                            if vk == 0x01:
-                                x, y = pyautogui.position()
-                                etapes.append({"type": "souris_pos", "valeur": ["left", x, y], "label": f"Clic Gauche ({x}, {y})"})
-                            elif vk == 0x02:
-                                x, y = pyautogui.position()
-                                etapes.append({"type": "souris_pos", "valeur": ["right", x, y], "label": f"Clic Droit ({x}, {y})"})
-                            elif vk in VK_TO_PYAUTOGUI:
-                                k = VK_TO_PYAUTOGUI[vk]
-                                mods = []
-                                if user32.GetAsyncKeyState(0x11) & 0x8000:
-                                    mods.append("ctrl")
-                                if user32.GetAsyncKeyState(0x12) & 0x8000:
-                                    mods.append("alt")
-                                if user32.GetAsyncKeyState(0x10) & 0x8000:
-                                    mods.append("shift")
-                                touches = mods + [k]
-                                lbl = " + ".join(t.upper() for t in touches)
-                                etapes.append({"type": "clavier", "valeur": touches, "label": f"Touche [{lbl}]"})
+            def normaliser_touche(key):
+                if key in (keyboard.Key.ctrl_l, keyboard.Key.ctrl_r):
+                    return "ctrl"
+                if key in (keyboard.Key.alt_l, keyboard.Key.alt_r, keyboard.Key.alt_gr):
+                    return "alt"
+                if key in (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r):
+                    return "shift"
+                if key in PYNPUT_KEY_MAP:
+                    return PYNPUT_KEY_MAP[key]
+                if hasattr(key, "char") and key.char:
+                    c = key.char
+                    if ord(c) < 32:
+                        return chr(ord(c) + 96)
+                    return c.lower()
+                return None
 
-                            dernier_t = time.time()
-                        etats_prec[vk] = actif
-                    time.sleep(0.015)
+            def on_press(key):
+                if key == keyboard.Key.esc:
+                    arret_event.set()
+                    return False
+                nom = normaliser_touche(key)
+                if not nom:
+                    return
+                if nom in ("ctrl", "alt", "shift"):
+                    modificateurs_actifs.add(nom)
+                    return
+                with lock:
+                    maintenant = time.time()
+                    ajouter_pause_si_necessaire(maintenant)
+                    combo = sorted(list(modificateurs_actifs)) + [nom]
+                    etapes_capturees.append({
+                        "type": "clavier",
+                        "valeur": combo,
+                        "label": f"Touche [{' + '.join(k.upper() for k in combo)}]"
+                    })
 
-                self.enregistrement_macro = False
-                def fin_capture():
+            def on_release(key):
+                nom = normaliser_touche(key)
+                if nom in modificateurs_actifs:
+                    modificateurs_actifs.discard(nom)
+
+            def thread_ecoute():
+                m_listener = mouse.Listener(on_click=on_click)
+                k_listener = keyboard.Listener(on_press=on_press, on_release=on_release)
+                m_listener.start()
+                k_listener.start()
+                arret_event.wait()
+                m_listener.stop()
+                k_listener.stop()
+
+                def fin_enregistrement():
+                    self.root.deiconify()
                     parent.deiconify()
                     win.deiconify()
+                    win.grab_set()
                     win.lift()
-                    btn_rec.config(state="normal", text="🔴 Enregistrer en direct")
-                    lbl_rec.config(text="Appuyez sur ÉCHAP pour stopper", fg="gray")
-                    if etapes:
-                        self.config["macro"] = etapes
+                    if etapes_capturees:
+                        self.config["macro"] = etapes_capturees
                         rafraichir()
+                        lbl_rec.config(text=f"✅ {len(etapes_capturees)} étape(s) enregistrée(s) !", fg="#28a745")
+                    else:
+                        lbl_rec.config(text="Aucune action enregistrée.", fg="#dc3545")
+                    btn_rec.config(state="normal", text="🔴 Enregistrer en direct (Échap pour arrêter)")
 
-                self.root.after(0, fin_capture)
+                self.root.after(0, fin_enregistrement)
 
-            threading.Thread(target=boucle_capture, daemon=True).start()
+            threading.Thread(target=thread_ecoute, daemon=True).start()
 
-        btn_rec.config(command=demarrer_enregistrement_direct)
+        btn_rec.config(command=demarrer_enregistrement)
 
         f_ctrl = tk.Frame(f_list)
         f_ctrl.pack(side="right", fill="y", padx=(8, 0))
@@ -731,10 +763,8 @@ class ClicVocalApp:
         tk.Button(f_ctrl, text="↓", width=3, command=lambda: deplacer(1)).pack(pady=2)
         tk.Button(f_ctrl, text="🗑", width=3, fg="#dc3545", command=supprimer).pack(pady=(8, 2))
         tk.Button(f_ctrl, text="🧹", width=3, command=vider).pack(pady=2)
-        ToolTip(f_ctrl.winfo_children()[-1], "Vider toute la liste")
 
-        # Ajout manuel d'étape
-        f_ajout = tk.LabelFrame(win, text="Ajouter une étape manuellement", padx=10, pady=8)
+        f_ajout = tk.LabelFrame(win, text="Ajouter manuellement une étape", padx=10, pady=6)
         f_ajout.pack(fill="x", padx=15, pady=8)
 
         choix_etapes = [
@@ -873,20 +903,17 @@ class ClicVocalApp:
         t = etape["type"]
         v = etape["valeur"]
         if t == "souris":
-            x = self.config["pos_x"] if self.config["pos_fixe"] else None
-            y = self.config["pos_y"] if self.config["pos_fixe"] else None
+            if "x" in etape and "y" in etape:
+                x, y = etape["x"], etape["y"]
+            else:
+                x = self.config["pos_x"] if self.config["pos_fixe"] else None
+                y = self.config["pos_y"] if self.config["pos_fixe"] else None
             if v == "right":
                 pyautogui.rightClick(x=x, y=y)
             elif v == "left":
                 pyautogui.leftClick(x=x, y=y)
             elif v == "double":
                 pyautogui.doubleClick(x=x, y=y)
-        elif t == "souris_pos":
-            btn, x, y = v[0], int(v[1]), int(v[2])
-            if btn == "right":
-                pyautogui.rightClick(x=x, y=y)
-            else:
-                pyautogui.leftClick(x=x, y=y)
         elif t == "clavier":
             if len(v) == 1:
                 pyautogui.press(v[0])
@@ -977,18 +1004,20 @@ class ClicVocalApp:
     def verifier_mise_a_jour(self, silencieux=True):
         def _tache():
             try:
-                url_latest = f"https://github.com/{GITHUB_REPO}/releases/latest"
-                with self.ouvrir_url(url_latest) as resp:
-                    url_finale = resp.geturl()
+                url_releases = f"https://github.com/{GITHUB_REPO}/releases"
+                with self.ouvrir_url(url_releases) as resp:
+                    html = resp.read().decode("utf-8", errors="ignore")
 
-                if "/releases/tag/" not in url_finale:
+                tags = re.findall(r"/releases/tag/v(\d+\.\d+\.\d+)", html)
+                if not tags:
                     if not silencieux:
-                        self.root.after(0, lambda: messagebox.showinfo("À jour", "Aucune mise à jour publiée pour le moment."))
+                        self.root.after(0, lambda: messagebox.showinfo("À jour", "Aucune mise à jour publiée sur GitHub pour le moment."))
                     return
 
-                tag_distant = url_finale.split("/releases/tag/")[-1].lstrip("v")
-                v_dist = tuple(int(x) for x in tag_distant.split("."))
+                versions = [tuple(int(x) for x in t.split(".")) for t in set(tags)]
+                v_dist = max(versions)
                 v_loc = tuple(int(x) for x in VERSION_ACTUELLE.split("."))
+                tag_distant = ".".join(str(x) for x in v_dist)
 
                 if v_dist > v_loc:
                     url_exe = f"https://github.com/{GITHUB_REPO}/releases/download/v{tag_distant}/Setup_ClicVocal_v{tag_distant}.exe"
@@ -1031,7 +1060,6 @@ class ClicVocalApp:
     def quitter_application(self):
         self.ecoute_active = False
         self.vumetre_actif = False
-        self.enregistrement_macro = False
         if self.tray_icon:
             try:
                 self.tray_icon.stop()
