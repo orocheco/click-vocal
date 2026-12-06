@@ -15,3 +15,8 @@ Déclencheur vocal hors-ligne pour Windows (Français & Anglais) : reconnaissanc
 
 Offline voice trigger utility for Windows (French & English): Vosk speech recognition, custom trigger words, configurable actions & macros, advanced settings, and automatic updates from GitHub Releases.
 *For the complete bilingual documentation, features, and installation instructions, please refer to the official repository.*
+
+---
+
+> *Note : Ce projet a été généré à 99 % par IA dans un cadre pédagogique.*  
+> *Note: This project was 99% AI-generated for educational purposes.*
