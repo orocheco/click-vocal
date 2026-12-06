@@ -3,8 +3,8 @@
 Write-Host "=== Compilation de ClicVocal ===" -ForegroundColor Cyan
 
 # 1. Lecture dynamique de la version depuis main.py
-$Version = (python -c "from main import VERSION_ACTUELLE; print(VERSION_ACTUELLE)").Trim()
-if (-not $Version) { $Version = "2.0.0" }
+$Version = ((Select-String -Path "main.py" -Pattern 'VERSION_ACTUELLE\s*=\s*"([^"]+)"').Matches.Groups[1].Value).Trim()
+if (-not $Version) { $Version = "2.0.3" }
 Write-Host "Version detectee : v$Version" -ForegroundColor Green
 
 # 2. Telechargement dynamique du modele par defaut depuis locales.py
@@ -102,5 +102,6 @@ if ($iscc -and (Test-Path "installer.iss")) {
 } else {
     Write-Host "[INFO] Inno Setup non detecte ou installer.iss manquant : seul le ZIP a ete genere." -ForegroundColor Yellow
 }
+
 
 
