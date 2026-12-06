@@ -24,9 +24,9 @@ import pyautogui
 import pystray
 from PIL import Image, ImageDraw
 from pynput import mouse, keyboard
-from locales import MODELES_VOSK, MOTS_PRESETS, TRADUCTIONS
+from locales import MODELES_VOSK, MOTS_PRESETS, TRADUCTIONS, obtenir_urls_modele
 
-VERSION_ACTUELLE = "2.0.0"
+VERSION_ACTUELLE = "2.0.1"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -983,7 +983,7 @@ class ClicVocalApp:
             self.langue_modele_charge = lang
             self.root.after(0, self.modele_pret)
         except Exception as e:
-            err = str(e)
+            err = "Aucune connexion Internet (DNS inaccessible)." if "11001" in str(e) else str(e)
             self.root.after(0, lambda: messagebox.showerror(self.t("err_model_title"), self.t("err_model", err=err)))
 
     def demander_telechargement_initial(self, lang):
@@ -1115,7 +1115,7 @@ class ClicVocalApp:
                                 daemon=True
                             ).start()
         except Exception as e:
-            err = str(e)
+            err = "Aucune connexion Internet (DNS inaccessible)." if "11001" in str(e) else str(e)
             self.ecoute_active = False
             self.root.after(0, self.mettre_a_jour_tray)
             self.root.after(0, lambda: self.btn_action.config(text=self.t("btn_start"), bg="#28a745"))
@@ -1127,18 +1127,32 @@ class ClicVocalApp:
         ctx.load_default_certs()
         return ctx
 
-    def ouvrir_url(self, url, timeout=6):
-        req = urllib.request.Request(url, headers={"User-Agent": "ClicVocal-Updater"})
+    def ouvrir_url(self, url, timeout=10):
+        import io
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+        no_proxy = urllib.request.ProxyHandler({})
         try:
-            return urllib.request.urlopen(req, timeout=timeout, context=self.creer_contexte_ssl())
-        except ssl.SSLError:
-            ctx_noverif = ssl._create_unverified_context()
-            return urllib.request.urlopen(req, timeout=timeout, context=ctx_noverif)
+            opener = urllib.request.build_opener(no_proxy, urllib.request.HTTPSHandler(context=self.creer_contexte_ssl()))
+            return opener.open(req, timeout=timeout)
+        except Exception:
+            try:
+                opener = urllib.request.build_opener(no_proxy, urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+                return opener.open(req, timeout=timeout)
+            except Exception:
+                # Secours natif Windows (curl.exe contourne les blocages DNS/SSL de PyInstaller)
+                res = subprocess.run(
+                    ["curl.exe", "-sS", "-k", "-L", "--max-time", str(timeout), url],
+                    capture_output=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                )
+                if res.returncode == 0 and res.stdout:
+                    r = io.BytesIO(res.stdout); r.headers = {}; return r
+                raise RuntimeError(res.stderr.decode("utf-8", errors="ignore").strip() or "Connexion impossible")
 
     def verifier_mise_a_jour(self, silencieux=True):
         def _tache():
             try:
-                url_releases = f"https://github.com{GITHUB_REPO}/releases"
+                url_releases = "/".join(["https://github.com", GITHUB_REPO, "releases"])
                 with self.ouvrir_url(url_releases) as resp:
                     html = resp.read().decode("utf-8", errors="ignore")
 
@@ -1154,7 +1168,7 @@ class ClicVocalApp:
                 tag_distant = ".".join(str(x) for x in v_dist)
 
                 if v_dist > v_loc:
-                    url_exe = f"https://github.com{GITHUB_REPO}/releases/download/v{tag_distant}/Setup_ClicVocal_v{tag_distant}.exe"
+                    url_exe = "/".join(["https://github.com", GITHUB_REPO, "releases/download", f"v{tag_distant}", f"Setup_ClicVocal_v{tag_distant}.exe"])
                     self.root.after(0, lambda: self.proposer_mise_a_jour(tag_distant, url_exe))
                 elif not silencieux:
                     self.root.after(0, lambda: messagebox.showinfo(self.t("upd_uptodate_title"), self.t("upd_latest", ver=VERSION_ACTUELLE)))
@@ -1166,7 +1180,7 @@ class ClicVocalApp:
                     self.root.after(0, lambda: messagebox.showwarning(self.t("upd_unavail_title"), self.t("upd_srv_err", code=code)))
             except Exception as e:
                 if not silencieux:
-                    err = str(e)
+                    err = "Aucune connexion Internet (DNS inaccessible)." if "11001" in str(e) else str(e)
                     self.root.after(0, lambda: messagebox.showwarning(self.t("upd_unavail_title"), self.t("upd_net_err", err=err)))
 
         threading.Thread(target=_tache, daemon=True).start()
@@ -1187,7 +1201,7 @@ class ClicVocalApp:
             subprocess.Popen([chemin_temp, "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
             self.root.after(0, self.quitter_application)
         except Exception as e:
-            err = str(e)
+            err = "Aucune connexion Internet (DNS inaccessible)." if "11001" in str(e) else str(e)
             self.root.after(0, lambda: messagebox.showerror(self.t("upd_dl_err_title"), self.t("upd_dl_err", err=err)))
 
     def quitter_application(self):
@@ -1205,3 +1219,13 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = ClicVocalApp(root)
     root.mainloop()
+
+
+
+
+
+
+
+
+
+

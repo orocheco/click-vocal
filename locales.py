@@ -24,7 +24,8 @@ def obtenir_urls_modele(lang):
     urls = []
     try:
         req = urllib.request.Request("https://alphacephei.com/vosk/models/", headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        import ssl; ctx = ssl._create_unverified_context();
+        with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
         fichiers = sorted(set(re.findall(rf"({re.escape(prefixe)}[0-9.]+\.zip)", html)), reverse=True)
         if fichiers:
@@ -263,6 +264,7 @@ TRADUCTIONS = {
         "upd_dl_err": "Download failed:\n{err}"
     }
 }
+
 
 
 

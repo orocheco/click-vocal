@@ -10,7 +10,7 @@ Write-Host "Version detectee : v$Version" -ForegroundColor Green
 # 2. Telechargement dynamique du modele par defaut depuis locales.py
 if (-not (Test-Path "model")) {
     Write-Host "Recuperation des URLs du modele depuis locales.py..." -ForegroundColor Yellow
-    $urlsJson = python -c "import json; from locales import MODELES_VOSK; print(json.dumps(MODELES_VOSK['fr']['urls']))"
+    $urlsJson = python -c "import json; from locales import obtenir_urls_modele; print(json.dumps(obtenir_urls_modele('fr')))"
     $urls = $urlsJson | ConvertFrom-Json
 
     $downloaded = $false
@@ -102,3 +102,4 @@ if ($iscc -and (Test-Path "installer.iss")) {
 } else {
     Write-Host "[INFO] Inno Setup non detecte ou installer.iss manquant : seul le ZIP a ete genere." -ForegroundColor Yellow
 }
+
