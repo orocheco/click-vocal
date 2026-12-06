@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw
 from pynput import mouse, keyboard
 from locales import MODELES_VOSK, MOTS_PRESETS, TRADUCTIONS, obtenir_urls_modele
 
-VERSION_ACTUELLE = "2.0.2"
+VERSION_ACTUELLE = "2.0.3"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -1179,7 +1179,14 @@ class ClicVocalApp:
                 tag_distant = ".".join(str(x) for x in v_dist)
 
                 if v_dist > v_loc:
-                    url_exe = "/".join(["https://github.com", GITHUB_REPO, "releases/download", f"v{tag_distant}", f"Setup_ClicVocal_v{tag_distant}.exe"])
+                    url_assets = "/".join(["https://github.com", GITHUB_REPO, "releases/expanded_assets", f"v{tag_distant}"])
+                    with self.ouvrir_url(url_assets) as resp_a:
+                        html_a = resp_a.read().decode("utf-8", errors="ignore")
+                    m_exe = re.search(rf'href="(/[^"]+/releases/download/v{re.escape(tag_distant)}/[^"]+\.exe)"', html_a)
+                    if m_exe:
+                        url_exe = "https://github.com" + m_exe.group(1)
+                    else:
+                        url_exe = "/".join(["https://github.com", GITHUB_REPO, "releases/download", f"v{tag_distant}", f"Setup_ClicVocal_v{tag_distant}.exe"])
                     self.root.after(0, lambda: self.proposer_mise_a_jour(tag_distant, url_exe))
                 elif not silencieux:
                     self.root.after(0, lambda: messagebox.showinfo(self.t("upd_uptodate_title"), self.t("upd_latest", ver=VERSION_ACTUELLE)))
@@ -1191,7 +1198,7 @@ class ClicVocalApp:
                     self.root.after(0, lambda: messagebox.showwarning(self.t("upd_unavail_title"), self.t("upd_srv_err", code=code)))
             except Exception as e:
                 if not silencieux:
-                    err = "Aucune connexion Internet (DNS inaccessible)." if "11001" in str(e) else str(e)
+                    err = str(e)
                     self.root.after(0, lambda: messagebox.showwarning(self.t("upd_unavail_title"), self.t("upd_net_err", err=err)))
 
         threading.Thread(target=_tache, daemon=True).start()
@@ -1207,12 +1214,16 @@ class ClicVocalApp:
     def telecharger_et_installer(self, url_exe):
         try:
             chemin_temp = os.path.join(tempfile.gettempdir(), "Setup_ClicVocal_Update.exe")
-            with self.ouvrir_url(url_exe, timeout=30) as resp, open(chemin_temp, "wb") as f:
-                f.write(resp.read())
+            with self.ouvrir_url(url_exe, timeout=60) as resp:
+                contenu = resp.read()
+            if len(contenu) < 1024 * 1024 or not contenu.startswith(b"MZ"):
+                raise RuntimeError("Le fichier téléchargé n'est pas un installeur Windows valide (release encore en cours de compilation ?).")
+            with open(chemin_temp, "wb") as f:
+                f.write(contenu)
             subprocess.Popen([chemin_temp, "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
             self.root.after(0, self.quitter_application)
         except Exception as e:
-            err = "Aucune connexion Internet (DNS inaccessible)." if "11001" in str(e) else str(e)
+            err = str(e)
             self.root.after(0, lambda: messagebox.showerror(self.t("upd_dl_err_title"), self.t("upd_dl_err", err=err)))
 
     def quitter_application(self):
@@ -1230,6 +1241,8 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = ClicVocalApp(root)
     root.mainloop()
+
+
 
 
 

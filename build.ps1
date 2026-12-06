@@ -3,7 +3,7 @@
 Write-Host "=== Compilation de ClicVocal ===" -ForegroundColor Cyan
 
 # 1. Lecture dynamique de la version depuis main.py
-$Version = python -c "from main import VERSION_ACTUELLE; print(VERSION_ACTUELLE)"
+$Version = (python -c "from main import VERSION_ACTUELLE; print(VERSION_ACTUELLE)").Trim()
 if (-not $Version) { $Version = "2.0.0" }
 Write-Host "Version detectee : v$Version" -ForegroundColor Green
 
@@ -102,4 +102,5 @@ if ($iscc -and (Test-Path "installer.iss")) {
 } else {
     Write-Host "[INFO] Inno Setup non detecte ou installer.iss manquant : seul le ZIP a ete genere." -ForegroundColor Yellow
 }
+
 
