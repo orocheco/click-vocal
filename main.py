@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw
 from pynput import mouse, keyboard
 from locales import MODELES_VOSK, MOTS_PRESETS, TRADUCTIONS, obtenir_urls_modele
 
-VERSION_ACTUELLE = "2.0.3"
+VERSION_ACTUELLE = "2.0.4"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -131,6 +131,15 @@ class ClicVocalApp:
         return texte.format(**kwargs) if kwargs else texte
 
     def detecter_langue_windows(self):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH) as cle:
+                inst_lang, _ = winreg.QueryValueEx(cle, "InstallLang")
+                if str(inst_lang).lower().startswith("en"):
+                    return "en"
+                if str(inst_lang).lower().startswith("fr"):
+                    return "fr"
+        except Exception:
+            pass
         try:
             lang_sys = locale.getlocale()[0] or locale.getdefaultlocale()[0] or ""
             if lang_sys.lower().startswith("en"):
@@ -1241,6 +1250,8 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = ClicVocalApp(root)
     root.mainloop()
+
+
 
 
 
