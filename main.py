@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw
 from pynput import mouse, keyboard
 from locales import MODELES_VOSK, MOTS_PRESETS, TRADUCTIONS, obtenir_urls_modele
 
-VERSION_ACTUELLE = "2.0.1"
+VERSION_ACTUELLE = "2.0.2"
 GITHUB_REPO = "orocheco/click-vocal"
 REG_PATH = r"Software\ClicVocal"
 RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -188,19 +188,29 @@ class ClicVocalApp:
             dossier_dest = os.path.join(self.obtenir_dossier_modeles_appdata(), lang)
             dossier_temp_ext = os.path.join(tempfile.gettempdir(), f"vosk_ext_{lang}")
             try:
-                with self.ouvrir_url(info["url"], timeout=60) as resp:
-                    total = int(resp.headers.get("Content-Length", 0))
-                    recu = 0
-                    with open(zip_temp, "wb") as f:
-                        while True:
-                            chunk = resp.read(65536)
-                            if not chunk:
-                                break
-                            f.write(chunk)
-                            recu += len(chunk)
-                            if total > 0:
-                                pct = int((recu / total) * 100)
-                                self.root.after(0, lambda v=pct: pb.configure(value=v))
+                telecharge = False
+                for url_cand in obtenir_urls_modele(lang):
+                    try:
+                        with self.ouvrir_url(url_cand, timeout=60) as resp:
+                            total = int(resp.headers.get("Content-Length", 0))
+                            recu = 0
+                            with open(zip_temp, "wb") as f:
+                                while True:
+                                    chunk = resp.read(65536)
+                                    if not chunk:
+                                        break
+                                    f.write(chunk)
+                                    recu += len(chunk)
+                                    if total > 0:
+                                        pct = int((recu / total) * 100)
+                                        self.root.after(0, lambda v=pct: pb.configure(value=v))
+                        if os.path.isfile(zip_temp) and os.path.getsize(zip_temp) > 10 * 1024 * 1024:
+                            telecharge = True
+                            break
+                    except Exception:
+                        continue
+                if not telecharge:
+                    raise RuntimeError("Archive ZIP invalide ou serveurs inaccessibles.")
 
                 self.root.after(0, lambda: (
                     lbl.config(text=self.t("dl_extract")),
@@ -213,7 +223,8 @@ class ClicVocalApp:
                 with zipfile.ZipFile(zip_temp, "r") as zf:
                     zf.extractall(dossier_temp_ext)
 
-                dossier_extrait = os.path.join(dossier_temp_ext, info["dossier_zip"])
+                sous_dossiers = [os.path.join(dossier_temp_ext, d) for d in os.listdir(dossier_temp_ext) if os.path.isdir(os.path.join(dossier_temp_ext, d))]
+                dossier_extrait = sous_dossiers[0]
                 if os.path.exists(dossier_dest):
                     shutil.rmtree(dossier_dest, ignore_errors=True)
                 shutil.move(dossier_extrait, dossier_dest)
@@ -1219,6 +1230,8 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = ClicVocalApp(root)
     root.mainloop()
+
+
 
 
 
