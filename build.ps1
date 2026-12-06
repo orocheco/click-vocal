@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 Write-Host "=== Compilation de ClicVocal ===" -ForegroundColor Cyan
 
@@ -11,12 +11,38 @@ if ($mainContent -match 'VERSION_ACTUELLE\s*=\s*"([^"]+)"') {
 }
 Write-Host "Version detectee : v$Version" -ForegroundColor Green
 
-# 2. Telechargement du modele vocal francais par defaut s'il est absent
+# 2. Telechargement dynamique du modele par defaut depuis locales.py
 if (-not (Test-Path "model")) {
-    Write-Host "Telechargement du modele vocal francais Vosk..." -ForegroundColor Yellow
-    curl.exe -L -o model.zip https://alphacephei.com
-    Expand-Archive -Path model.zip -DestinationPath . -Force
-    Rename-Item -Path "vosk-model-small-fr-0.22" -NewName "model"
+    Write-Host "Recuperation de l'URL du modele depuis locales.py..." -ForegroundColor Yellow
+    $modelUrl = python -c "from locales import MODELES_VOSK; print(MODELES_VOSK['fr']['url'])"
+    $zipName = [System.IO.Path]::GetFileName(([Uri]$modelUrl).AbsolutePath)
+    $urls = @(
+        $modelUrl,
+        "https://sourceforge.net"
+    )
+
+    $downloaded = $false
+    foreach ($u in $urls) {
+        try {
+            Write-Host "Telechargement depuis : $u" -ForegroundColor Gray
+            Invoke-WebRequest -Uri $u -OutFile "model.zip" -UserAgent "Mozilla/5.0" -UseBasicParsing
+            if ((Test-Path "model.zip") -and ((Get-Item "model.zip").Length -gt 10MB)) {
+                $downloaded = $true
+                break
+            }
+        } catch {
+            Write-Host "Echec sur $u : $_" -ForegroundColor DarkYellow
+        }
+    }
+    if (-not $downloaded) {
+        throw "Impossible de telecharger un fichier model.zip valide (> 10 Mo)."
+    }
+
+    if (Test-Path "temp_model") { Remove-Item "temp_model" -Recurse -Force }
+    Expand-Archive -Path "model.zip" -DestinationPath "temp_model" -Force
+    $extractedDir = Get-ChildItem -Path "temp_model" -Directory | Select-Object -First 1
+    Move-Item -Path $extractedDir.FullName -Destination "model"
+    Remove-Item "temp_model" -Recurse -Force
     Remove-Item "model.zip" -Force
 }
 
@@ -55,9 +81,9 @@ $pyiArgs += "main.py"
 pyinstaller @pyiArgs
 
 # 6. Creation de l'archive portable ZIP
-$zipName = "dist\ClicVocal_v$Version.zip"
-Compress-Archive -Path "dist\ClicVocal\*" -DestinationPath $zipName -Force
-Write-Host "Archive portable generee : $zipName" -ForegroundColor Green
+$zipOut = "dist\ClicVocal_v$Version.zip"
+Compress-Archive -Path "dist\ClicVocal\*" -DestinationPath $zipOut -Force
+Write-Host "Archive portable generee : $zipOut" -ForegroundColor Green
 
 # 7. Recherche d'Inno Setup (v6 ou v7) et compilation de l'installeur
 $isccPaths = @(

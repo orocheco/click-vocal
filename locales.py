@@ -2,14 +2,16 @@
 
 MODELES_VOSK = {
     "fr": {
-        "nom_dossier": "fr",
-        "url": "https://alphacephei.com",
-        "dossier_zip": "vosk-model-small-fr-0.22"
+        "urls": [
+            "https://alphacephei.com",
+            "https://sourceforge.net"
+        ]
     },
     "en": {
-        "nom_dossier": "en",
-        "url": "https://alphacephei.com",
-        "dossier_zip": "vosk-model-small-en-us-0.15"
+        "urls": [
+            "https://alphacephei.com",
+            "https://sourceforge.net"
+        ]
     }
 }
 
@@ -238,3 +240,4 @@ TRADUCTIONS = {
         "upd_dl_err": "Download failed:\n{err}"
     }
 }
+

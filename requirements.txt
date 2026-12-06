@@ -1,0 +1,8 @@
+vosk
+sounddevice
+pyautogui
+numpy
+pystray
+pillow
+pynput
+pyinstaller
