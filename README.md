@@ -1,5 +1,11 @@
-﻿# ClicVocal
+﻿# 🎤 ClicVocal
 
+[![Site Web](https://shields.io🌐_Site_Web_%26_Guide-orocheco.github.io%2Fclick--vocal-22c55e?style=for-the-badge)](https://orocheco.github.io/click-vocal/)
+[![Télécharger](https://shields.io)](https://github.com)
+
+> [!TIP]
+> **🌐 Découvrez la présentation complète et le guide pas à pas :**  
+> 👉 **[Accéder au site officiel ClicVocal](https://orocheco.github.io/click-vocal/)**
 [🇫🇷 Français](#français) | [🇬🇧 English](#english)
 
 ---
@@ -20,3 +26,4 @@ Offline voice trigger utility for Windows (French & English): Vosk speech recogn
 
 > *Note : Ce projet a été généré à 99 % par IA dans un cadre pédagogique.*  
 > *Note: This project was 99% AI-generated for educational purposes.*
+
