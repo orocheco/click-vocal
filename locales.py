@@ -2,18 +2,41 @@
 
 MODELES_VOSK = {
     "fr": {
+        "prefixe": "vosk-model-small-fr-",
         "urls": [
-            "https://alphacephei.com",
-            "https://sourceforge.net"
+            "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip",
+            "https://sourceforge.netvosk-model-small-fr-0.22.zip/download"
         ]
     },
     "en": {
+        "prefixe": "vosk-model-small-en-us-",
         "urls": [
-            "https://alphacephei.com",
-            "https://sourceforge.net"
+            "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
+            "https://sourceforge.netvosk-model-small-en-us-0.15.zip/download"
         ]
     }
 }
+
+def obtenir_urls_modele(lang):
+    import re, urllib.request
+    info = MODELES_VOSK.get(lang, MODELES_VOSK["fr"])
+    prefixe = info["prefixe"]
+    urls = []
+    try:
+        req = urllib.request.Request("https://alphacephei.com/vosk/models/", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+        fichiers = sorted(set(re.findall(rf"({re.escape(prefixe)}[0-9.]+\.zip)", html)), reverse=True)
+        if fichiers:
+            dernier = fichiers[0]
+            urls.append(f"https://alphacephei.com/vosk/models/{dernier}")
+            urls.append(f"https://sourceforge.net{dernier}/download")
+    except Exception:
+        pass
+    for u in info["urls"]:
+        if u not in urls:
+            urls.append(u)
+    return urls
 
 MOTS_PRESETS = {
     "fr": {
@@ -240,5 +263,6 @@ TRADUCTIONS = {
         "upd_dl_err": "Download failed:\n{err}"
     }
 }
+
 
 
