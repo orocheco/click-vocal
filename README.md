@@ -1,29 +1,57 @@
-﻿# 🎤 ClicVocal
+﻿<div align="center">
 
-[![Site Web](https://shields.io🌐_Site_Web_%26_Guide-orocheco.github.io%2Fclick--vocal-22c55e?style=for-the-badge)](https://orocheco.github.io/click-vocal/)
-[![Télécharger](https://shields.io)](https://github.com)
+# 🎤 ClicVocal
+
+**Déclencheur vocal hors-ligne pour Windows (Français & Anglais)**  
+*Offline voice trigger utility for Windows (French & English)*
+
+[![Site Web](https://shields.ioSite_Web_%26_Guide-22c55e?style=for-the-badge&logo=googlechrome&logoColor=white)](https://github.io)
+[![Télécharger](https://shields.ioT%C3%A9l%C3%A9charger_Windows-3b82f6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/releases)
+[![Windows](https://shields.ioWindows-10%20%7C%2011-0078D6?style=for-the-badge)](https://github.com/releases)
+
+[🇫🇷 Français](#français) • [🇬🇧 English](#english)
+
+</div>
+
+---
 
 > [!TIP]
-> **🌐 Découvrez la présentation complète et le guide pas à pas :**  
-> 👉 **[Accéder au site officiel ClicVocal](https://orocheco.github.io/click-vocal/)**
-[🇫🇷 Français](#français) | [🇬🇧 English](#english)
+> 🌐 **Présentation complète, captures d'écran et guide pas à pas :**  
+> 👉 **[Ouvrir le site officiel ClicVocal](https://github.io)**
 
 ---
 
 ## Français
 
-Déclencheur vocal hors-ligne pour Windows (Français & Anglais) : reconnaissance vocale Vosk, mots déclencheurs personnalisables, macros et actions configurables, paramètres avancés et mises à jour automatiques via GitHub Releases. 
-*Pour consulter l'intégralité du contenu bilingue, des fonctionnalités et des instructions d'installation, veuillez vous référer au dépôt officiel.*
+**ClicVocal** est un utilitaire Windows léger et **100 % hors-ligne** permettant d'exécuter automatiquement des actions souris, des raccourcis clavier ou des macros complètes à la voix grâce au moteur de reconnaissance vocale local **Vosk**.
+
+### ✨ Fonctionnalités principales
+* **Interface & reconnaissance bilingues** : Français et Anglais (téléchargement du modèle anglais à la demande).
+* **Mot déclencheur libre** : choisissez un mot prédéfini ou saisissez n'importe quel mot personnalisé.
+* **Actions & Macros sur mesure** : clic gauche/droit/double, raccourcis clavier, position fixe ciblée, délai et enregistreur de macros en direct.
+* **Mises à jour intégrées** : détection et installation automatique des nouvelles versions depuis GitHub Releases.
+
+### 📥 Installation
+1. Rendez-vous sur la page **[Releases](https://github.com/releases)**.
+2. Téléchargez et lancez **Setup_ClicVocal_vX.X.X.exe** (ou l'archive portable .zip).
 
 ---
 
 ## English
 
-Offline voice trigger utility for Windows (French & English): Vosk speech recognition, custom trigger words, configurable actions & macros, advanced settings, and automatic updates from GitHub Releases.
-*For the complete bilingual documentation, features, and installation instructions, please refer to the official repository.*
+**ClicVocal** is a lightweight, **100% offline** Windows utility that triggers mouse clicks, keyboard shortcuts, or full recorded macros using your voice via the local **Vosk** speech recognition engine.
+
+### ✨ Key Features
+* **Bilingual UI & Speech Recognition**: French and English (English voice pack downloaded on demand).
+* **Custom Trigger Words**: pick from built-in presets or type any custom word.
+* **Custom Actions & Macros**: left/right/double click, keyboard shortcuts, fixed target coordinates, timer delay, and live macro recorder.
+* **Built-in Updater**: checks and installs the latest release directly from GitHub.
+
+### 📥 Installation
+1. Go to the **[Releases](https://github.com/releases)** page.
+2. Download and run **Setup_ClicVocal_vX.X.X.exe** (or the portable .zip archive).
 
 ---
 
 > *Note : Ce projet a été généré à 99 % par IA dans un cadre pédagogique.*  
 > *Note: This project was 99% AI-generated for educational purposes.*
-
